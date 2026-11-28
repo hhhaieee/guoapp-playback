@@ -88,7 +88,7 @@ jobs:
   ios:
     needs: prepare
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - *setup-python
@@ -105,10 +105,18 @@ jobs:
           if ! command -v pod >/dev/null 2>&1; then
             brew install cocoapods
           fi
+          brew install meson ninja cmake pkgconf
           pod --version
           go version
           flutter --version
           flutter precache --ios
+      - name: Cache iOS custom libmpv
+        uses: actions/cache@v4
+        with:
+          path: |
+            native/build/ios/mpv/Mpv
+            native/build/ios/mpv/stamp
+          key: ios-mpv-${{ runner.os }}-${{ hashFiles('native/ios_mpv/*', 'pubspec.lock') }}
       - name: Build unsigned iOS packages
         run: python scripts/build_ios.py
       - uses: actions/upload-artifact@v4

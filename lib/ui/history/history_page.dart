@@ -559,7 +559,7 @@ class _HistoryPageState extends State<HistoryPage> {
                 ),
               ),
             )
-          else
+          else ...[
             for (final MapEntry(key: period, value: entries)
                 in periods.entries) ...[
               SliverPadding(
@@ -613,15 +613,16 @@ class _HistoryPageState extends State<HistoryPage> {
                 ),
               ),
             ],
-          SliverPadding(
-            padding: EdgeInsets.only(
-              bottom: AppScope.of(context).television
-                  ? 27
-                  : AppScope.formFactorOf(context) == FormFactor.phone
-                  ? MediaQuery.paddingOf(context).bottom + 16
-                  : 32,
+            SliverPadding(
+              padding: EdgeInsets.only(
+                bottom: AppScope.of(context).television
+                    ? 27
+                    : AppScope.formFactorOf(context) == FormFactor.phone
+                    ? MediaQuery.paddingOf(context).bottom + 16
+                    : 32,
+              ),
             ),
-          ),
+          ],
         ],
       );
     },
@@ -652,9 +653,8 @@ class _HistoryPageState extends State<HistoryPage> {
       heroScope: hero ? 'drama' : null,
       selected: selection?.contains(drama.id),
       onTap: selection == null
-          ? () => unawaited(
-              openDrama(context, store: widget.store, drama: drama),
-            )
+          ? () =>
+                unawaited(openDrama(context, store: widget.store, drama: drama))
           : () => _toggle(drama.id),
       onMore: selection == null
           ? () => setState(() => _selection = {drama.id})

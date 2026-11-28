@@ -545,7 +545,7 @@ class _FollowPageState extends State<FollowPage> {
                 ),
               ),
             )
-          else
+          else ...[
             for (final (label, dramas) in sections) ...[
               if (label != null)
                 SliverPadding(
@@ -618,15 +618,16 @@ class _FollowPageState extends State<FollowPage> {
                 ),
               ),
             ],
-          SliverPadding(
-            padding: EdgeInsets.only(
-              bottom: AppScope.of(context).television
-                  ? 27
-                  : AppScope.formFactorOf(context) == FormFactor.phone
-                  ? MediaQuery.paddingOf(context).bottom + 16
-                  : 32,
+            SliverPadding(
+              padding: EdgeInsets.only(
+                bottom: AppScope.of(context).television
+                    ? 27
+                    : AppScope.formFactorOf(context) == FormFactor.phone
+                    ? MediaQuery.paddingOf(context).bottom + 16
+                    : 32,
+              ),
             ),
-          ),
+          ],
         ],
       );
     },

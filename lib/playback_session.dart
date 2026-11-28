@@ -54,12 +54,28 @@ bool audioOnly(Tracks tracks) {
       );
 }
 
+final _diagnosticAddress = RegExp(r'[a-z]+://\S+', caseSensitive: false);
+
 String _diagnostic(Object error) {
-  final text = error.toString().replaceAll(
-    RegExp(r'[a-z]+://\S+', caseSensitive: false),
-    '[地址]',
-  );
+  final text = error.toString().replaceAll(_diagnosticAddress, '[地址]');
   return text.length > 300 ? text.substring(0, 300) : text;
+}
+
+String _diagnosticPlaybackTarget(String? address) {
+  if (address == null || address.isEmpty) return 'unknown';
+  final uri = Uri.tryParse(address);
+  if (uri == null) return 'unknown';
+  if (uri.scheme == 'file') return 'local_file';
+  if (!const {'http', 'https', 'tcp', 'tls'}.contains(uri.scheme)) {
+    return 'unknown';
+  }
+  final host = uri.host;
+  if (host.isEmpty) return 'unknown';
+  if (host.toLowerCase() == 'localhost' ||
+      InternetAddress.tryParse(host)?.isLoopback == true) {
+    return 'loopback port=${uri.port}';
+  }
+  return 'remote';
 }
 
 class PlaybackSession extends ChangeNotifier {
@@ -249,9 +265,6 @@ class PlaybackSession extends ChangeNotifier {
   bool _foreground = true;
   bool _visible = true;
   bool _playIntent = true;
-  // 系统画中画是否激活。PiP 期间需保留系统媒体控制，否则离开 App 后
-  // 控制中心/线控的「上一集/下一集」按钮失效，无法触发切集与换源。
-  bool _pipActive = false;
   bool _pendingError = false;
   bool _boosting = false;
   bool _boostLocked = false;
@@ -334,12 +347,6 @@ class PlaybackSession extends ChangeNotifier {
       ? player.state.position.inMilliseconds / 1000
       : _resumePosition;
 
-  /// 当前播放地址与请求头，供 iOS 系统画中画的独立 AVPlayer 使用。
-  String? get mediaUrl => _plan?.url.isNotEmpty == true ? _plan!.url : null;
-  Map<String, String> get mediaHeaders => _plan?.headers ?? const {};
-  String get mediaDecryptionKey => _plan?.decryptionKey ?? '';
-  String get mediaSession => _plan?.session ?? '';
-
   bool get _usable => !_closed && store.profileEpoch == _epoch;
   bool _current(int ticket) => _usable && ticket == _generation;
 
@@ -409,16 +416,17 @@ class PlaybackSession extends ChangeNotifier {
   void _syncMedia() {
     if (_closed) return;
     final controls = MediaControls.instance;
-    // 系统画中画激活时也要保留媒体控制：PiP 播放期间本地播放器虽被暂停，
-    // 但控制中心/线控的「上一集/下一集」命令仍必须由本 App 接收，否则切集
-    // 指令到不了 Dart，画中画永远换不了集。
-    final keepControls = _pipActive || (_backgroundPlayback && _engaged);
-    if (!keepControls || !_engaged || !_usable || store.locked) {
+    if (!_engaged || !_usable || store.locked) {
       controls.release(this);
       return;
     }
-    if (!_playIntent && !_pipActive && !controls.owns(this)) return;
+    if (!_playIntent && !controls.owns(this)) return;
     final state = player.state;
+    final playing = _playIntent && state.playing;
+    if (!_backgroundPlayback) {
+      controls.track(this, playing, _mediaCommand);
+      return;
+    }
     final opened = ready && _openedIndex == _index;
     controls.update(
       this,
@@ -426,8 +434,8 @@ class PlaybackSession extends ChangeNotifier {
         title: detail.drama.title,
         subtitle: episode.title,
         artwork: repository.knownCover(detail.drama) ?? '',
-        active: _pipActive || (_playIntent && _error == null),
-        playing: _pipActive || (_playIntent && state.playing),
+        active: _playIntent && _error == null,
+        playing: playing,
         position: opened ? state.position : Duration.zero,
         duration: opened ? state.duration : Duration.zero,
         rate: state.rate,
@@ -436,13 +444,6 @@ class PlaybackSession extends ChangeNotifier {
       ),
       _mediaCommand,
     );
-  }
-
-  /// 由播放器页面在画中画启动/结束时调用，切换系统媒体控制的保留策略。
-  void setPipActive(bool active) {
-    if (_closed || _pipActive == active) return;
-    _pipActive = active;
-    _syncMedia();
   }
 
   void _mediaCommand(MediaCommand command, Duration? position) {
@@ -551,7 +552,15 @@ class PlaybackSession extends ChangeNotifier {
 
   void _playerError(String error) {
     if (_closed || !_acceptErrors || error.trim().isEmpty) return;
-    DiaryService.add('[Play] 播放器报错：${_diagnostic(error)}');
+    final target = _diagnosticAddress.firstMatch(error)?.group(0);
+    final plan = _plan;
+    final planned = plan?.local == true
+        ? 'local_file'
+        : _diagnosticPlaybackTarget(plan?.url);
+    DiaryService.add(
+      '[Play] 播放器报错：${_diagnostic(error)} '
+      'error_target=${_diagnosticPlaybackTarget(target)} plan_target=$planned',
+    );
     _queueRecovery('player_error');
   }
 
@@ -779,8 +788,8 @@ class PlaybackSession extends ChangeNotifier {
     final decoder = store.playbackPreferences.televisionDecoder;
     final hwdec = switch (decoder) {
       TelevisionDecoder.software => 'no',
-      TelevisionDecoder.hardware ||
-      TelevisionDecoder.hardwareSwapUv when Platform.isAndroid =>
+      TelevisionDecoder.hardware || TelevisionDecoder.hardwareSwapUv
+          when Platform.isAndroid =>
         'mediacodec-copy',
       TelevisionDecoder.hardware when Platform.isIOS || Platform.isMacOS =>
         'videotoolbox-copy',
@@ -1153,10 +1162,6 @@ class PlaybackSession extends ChangeNotifier {
 
   void togglePlayback() {
     if (!_usable || !ready) return;
-    // 系统画中画激活期间，本地播放器已暂停并把画面交给画中画的独立 AVPlayer。
-    // 此时屏蔽「恢复播放」方向的误触（页面上点画面/播放键），否则本地播放器
-    // 会被重新拉起，与画中画同时出声。暂停方向与切集命令不受影响。
-    if (_pipActive && !player.state.playing) return;
     endBoost();
     _playIntent = !player.state.playing;
     _health.reset();
@@ -1504,7 +1509,9 @@ class PlaybackSession extends ChangeNotifier {
 
   /// 自动连播开关。关闭后本集播完即停止，不自动进入下一集。
   Future<void> setAutoAdvance(bool value) async {
-    await _savePreferences(store.playbackPreferences.copyWith(autoAdvance: value));
+    await _savePreferences(
+      store.playbackPreferences.copyWith(autoAdvance: value),
+    );
     _notify();
   }
 
@@ -1558,9 +1565,7 @@ class PlaybackSession extends ChangeNotifier {
     if (visible && !wasVisible && _locked) setLocked(false);
     final foreground = visible || _backgroundPlayback;
     if (_foreground == foreground) return;
-    DiaryService.add(
-      foreground ? '[Play] 应用回到前台' : '[Play] 应用不可见，暂停播放',
-    );
+    DiaryService.add(foreground ? '[Play] 应用回到前台' : '[Play] 应用不可见，暂停播放');
     _foreground = foreground;
     _health.reset();
     _sync();
@@ -1581,10 +1586,6 @@ class PlaybackSession extends ChangeNotifier {
       // 「暂停即播」只由用户主动点播放器锁屏按钮（setLocked）触发。
     }
   }
-
-  /// 从系统画中画返回时恢复播放（幂等）。供播放器页面在画中画结束时调用：
-  /// 若画中画内正在播放，返回后延续播放态。调用前需先 setForeground(true)。
-  void resumeFromPip() => _resume();
 
   /// 显式恢复播放（幂等）。不再用 togglePlayback 的「翻转」语义，
   /// 避免锁屏解锁恢复时因播放态竞态导致实际被暂停。
@@ -1615,6 +1616,10 @@ class PlaybackSession extends ChangeNotifier {
       DiaryService.add('[Play] 应用不可见，后台继续播放');
     }
     if (!Platform.isIOS) return;
+    if (visible) {
+      _dropStandby();
+      _preloader.clear();
+    }
     for (final target in [_player, ?_standby]) {
       final platform = target.platform;
       if (platform is! NativePlayer) continue;

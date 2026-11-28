@@ -17,13 +17,19 @@ import (
 const (
 	moduleIndexFormat  = 1
 	moduleIndexBytes   = 1 << 20
-	moduleFetchTimeout = 20 * time.Second
+	moduleFetchTimeout = 10 * time.Second
 )
 
 var (
 	moduleIndexAddresses = []string{
 		"https://raw.githubusercontent.com/guoapp-modules/index/main/index.json",
 		"https://cdn.jsdelivr.net/gh/guoapp-modules/index@main/index.json",
+		"https://fastly.jsdelivr.net/gh/guoapp-modules/index@main/index.json",
+		"https://testingcf.jsdelivr.net/gh/guoapp-modules/index@main/index.json",
+		"https://gh-proxy.org/https://raw.githubusercontent.com/guoapp-modules/index/main/index.json",
+		"https://gh-proxy.com/https://raw.githubusercontent.com/guoapp-modules/index/main/index.json",
+		"https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/guoapp-modules/index/main/index.json",
+		"https://ghfast.top/https://raw.githubusercontent.com/guoapp-modules/index/main/index.json",
 	}
 	// 「百宝袋」在线仓库：用户自建 GitHub 仓库，插件只保留每个 id 的最新版本。
 	baibaoIndexAddresses = []string{
@@ -33,6 +39,12 @@ var (
 	moduleFileAddresses = []string{
 		"https://raw.githubusercontent.com/%s/%s/%s",
 		"https://cdn.jsdelivr.net/gh/%s@%s/%s",
+		"https://fastly.jsdelivr.net/gh/%s@%s/%s",
+		"https://testingcf.jsdelivr.net/gh/%s@%s/%s",
+		"https://gh-proxy.org/https://raw.githubusercontent.com/%s/%s/%s",
+		"https://gh-proxy.com/https://raw.githubusercontent.com/%s/%s/%s",
+		"https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/%s/%s/%s",
+		"https://ghfast.top/https://raw.githubusercontent.com/%s/%s/%s",
 	}
 	moduleIndexRepo = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
 	moduleIndexTag  = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
