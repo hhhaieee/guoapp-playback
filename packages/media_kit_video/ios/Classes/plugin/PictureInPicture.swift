@@ -108,7 +108,13 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
     // Dart 回传的 playing 来自 player.pause()/play() 的异步结果，用户在小窗
     // 点暂停后它仍可能是旧值 true；若此时覆盖 self.playing，返回全屏就会把
     // 「暂停」误判成「播放」，被系统默认恢复逻辑翻回去。故激活期间不覆盖。
-    if !controller.isPictureInPictureActive, self.playing != playing {
+    // PiP 启动中(starting)、退出恢复中(restoring)、已激活，这三种窗口内
+    // self.playing 都是权威（由 setPlaying 回调驱动），不能被 Dart 回传的
+    // playing 覆盖。尤其切后台时 Dart 会 pause → update(playing:false)，
+    // 若此刻正好落在 willStart→DidStart 或 WillStop→didStop 之间，
+    // isPictureInPictureActive 还是 false，旧逻辑会把小窗在播误改成暂停。
+    if !starting && !restoring && !controller.isPictureInPictureActive,
+       self.playing != playing {
       self.playing = playing
       controller.invalidatePlaybackState()
     }
@@ -254,6 +260,16 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
     _ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error
   ) {
     finish()
+  }
+
+  // PiP 退出开始：系统在 didStop 之前、恢复全屏的过程中会补发一次
+  // setPlaying(false)（默认「恢复即暂停」）。旧实现只在
+  // restoreUserInterfaceForStop 回调里置 restoring，而那次补发往往更早到达，
+  // 直接把 self.playing 污染成 false → restore 上报 playing=false → Dart
+  // 保持暂停 → 按钮显示▶、画面卡住。趁 willStop 第一个信号就锁定恢复期。
+  func pictureInPictureControllerWillStopPictureInPicture(_ controller: AVPictureInPictureController) {
+    diag("[PiP/SW] WillStop 锁定恢复期 playing=\(playing)")
+    restoring = true
   }
 
   func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {

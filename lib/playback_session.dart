@@ -1671,9 +1671,15 @@ class PlaybackSession extends ChangeNotifier {
   /// 显式恢复播放（幂等）。不再用 togglePlayback 的「翻转」语义，
   /// 避免锁屏解锁恢复时因播放态竞态导致实际被暂停。
   void _resume() {
+    if (_closed) return;
+    // 先同步立起播放意图，即使此刻 player 尚未 ready（画中画返回全屏瞬间
+    // 极常见：PiP 期间帧不送 Flutter，返回时 player 常在重建/加载中）。
+    // 若因 !ready 提前 return 而没立意图，_playIntent 会停留在切后台时被
+    // setForeground(false) 置成的 false：按钮显示▶播放键，且 beginPipRestore
+    // 的守护定时器因依赖 `_playIntent` 为 true 永不续播 → 永久暂停卡住。
+    _playIntent = true;
     if (!_usable || !ready) return;
     endBoost();
-    _playIntent = true;
     _health.reset();
     _cancelStandbyIdle();
     final paused = _takePausedSeconds();
@@ -1713,6 +1719,11 @@ class PlaybackSession extends ChangeNotifier {
         _pipRestoreGuardTimer = null;
         return;
       }
+      // 仍以 _playIntent 为准（用户主动暂停会置 false，守护不干扰）。
+      // 关键保障在 _resume()：restore 上报在播时它会「先立意图再看 ready」，
+      // 因此即使返回瞬间 player 尚未 ready，_playIntent 也已是 true，守护
+      // 能正常续播；同时滞后的 setForeground(false) 被上面的
+      // _pipRestorePending 保护挡住，不会再把它翻回 false。
       if (_playIntent && ready && !player.state.playing) {
         DiaryService.add('[Play] 画中画返回守护：检测到被动暂停，重新续播');
         _resume();
