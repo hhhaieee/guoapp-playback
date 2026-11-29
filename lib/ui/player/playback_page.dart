@@ -260,6 +260,11 @@ class _PlaybackPageState extends State<PlaybackPage> {
     // 开启 2 秒恢复窗口：随后的 PiP stop 不得用滞后 lifecycle 覆盖状态，
     // 系统补发的 setPlaying 转发也在此窗口内被忽略。时间窗自动失效，无残留。
     _pipRestoreGuardUntil = DateTime.now().add(const Duration(seconds: 2));
+    // 关键：在 session 层也开启恢复保护，且必须早于下面的 resume/pause。
+    // 竖屏视频走 PortraitPlayerPage，它自己的 didChangeAppLifecycleState
+    // 会用滞后的 lifecycle 调 setForeground(false)，把刚恢复的播放又暂停；
+    // 这条路径不经过本页的 _pipChanged，只有下沉到 session 才挡得住。
+    _session.beginPipRestore(playing);
     _session.setLocked(false);
     // 无条件按小窗里的播放状态幂等设置：在播则续播、暂停则保持暂停。
     // 不比较 player.state.playing —— 恢复瞬间它可能还没反映 PiP 里的操作，

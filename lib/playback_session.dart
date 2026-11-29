@@ -269,6 +269,12 @@ class PlaybackSession extends ChangeNotifier {
   // 画中画自身的「上一集/下一集」命令仍必须发布，否则选集面板切季、
   // 切集指令到不了 Dart。由播放器页面在画中画状态变化时更新。
   bool _pipActive = false;
+  // 画中画返回全屏恢复保护（见 beginPipRestore / setForeground）：
+  // restore 事件后 App 从后台回前台，lifecycle 滞后，各播放器页面会用
+  // stale lifecycle 调 setForeground(false) 把刚恢复的播放又暂停。
+  bool _pipRestorePending = false;
+  bool _pipRestorePlaying = false;
+  DateTime? _pipRestoreGuardUntil;
   bool _pendingError = false;
   bool _boosting = false;
   bool _boostLocked = false;
@@ -1573,6 +1579,28 @@ class PlaybackSession extends ChangeNotifier {
 
   void setForeground(bool visible) {
     if (_closed) return;
+    // 画中画返回恢复保护：期间忽略后到的「不可见」，直到 App 真正回前台。
+    if (_pipRestorePending) {
+      final expired = _pipRestoreGuardUntil != null &&
+          DateTime.now().isAfter(_pipRestoreGuardUntil!);
+      if (expired) {
+        _pipRestorePending = false;
+        _pipRestoreGuardUntil = null;
+      } else if (!visible) {
+        DiaryService.add('[Play] PiP恢复保护：忽略滞后不可见 visible=false');
+        return;
+      } else {
+        _pipRestorePending = false;
+        _pipRestoreGuardUntil = null;
+        DiaryService.add('[Play] PiP恢复保护：回前台按小窗状态 playing=$_pipRestorePlaying');
+        // App 真正回前台：按小窗最后状态再对齐一次（幂等）。
+        if (_pipRestorePlaying) {
+          resumeFromPictureInPicture();
+        } else {
+          pauseFromPictureInPicture();
+        }
+      }
+    }
     final wasVisible = _visible;
     _setVisible(visible);
     // 播放器处于锁屏（画面锁定）状态时离开 App，返回后自动解锁。
@@ -1624,6 +1652,17 @@ class PlaybackSession extends ChangeNotifier {
     _syncMedia();
     unawaited(player.play());
     _syncDanmaku();
+  }
+
+  /// 画中画点「返回全屏」时开启恢复保护。restore 事件后 App 从后台回前台，
+  /// lifecycle 滞后在 hidden/inactive，而 PiP 已退出，各播放器页面各自的
+  /// didChangeAppLifecycleState 会据此调 setForeground(false)，把 [_pipRestored]
+  /// 刚按小窗状态恢复好的播放又暂停。保护直到 App 真正 setForeground(true)
+  /// 才解除，用事件边沿而非短时间窗，覆盖所有播放器页面。5 秒超时兜底。
+  void beginPipRestore(bool playing) {
+    _pipRestorePending = true;
+    _pipRestorePlaying = playing;
+    _pipRestoreGuardUntil = DateTime.now().add(const Duration(seconds: 5));
   }
 
   /// 画中画返回时「小窗在播」→ 显式恢复播放（幂等，不用翻转语义）。

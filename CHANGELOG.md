@@ -2,6 +2,10 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.0.68+180
+
+- 修复画中画返回全屏后「在播变暂停」。2.0.67 的恢复窗口只加在 PlaybackPage._pipChanged，且仅 2 秒；真机复现显示暂停发生在 restore 后约 3.2 秒——此时窗口已过期，且竖屏视频走 PortraitPlayerPage，它有自己的 didChangeAppLifecycleState → setForeground(playerVisible(stale lifecycle))，这条路径根本不经过 PlaybackPage，2.0.67 完全挡不住。本版把恢复保护下沉到 PlaybackSession.setForeground：restore 时开启保护（5 秒超时兜底），期间所有后到的 setForeground(false) 一律忽略，直到 App 真正 setForeground(true) 回前台才按小窗最后状态对齐一次。一处覆盖所有播放器页面（竖屏/横屏/窗格/电视），在播返回续播、暂停返回保持暂停。
+
 ## 2.0.67+179
 
 - 修复画中画返回全屏后播放/暂停状态不同步（在播返回变暂停、暂停返回变播放）。诊断日志证实：点返回时系统先发 restore，_pipRestored 已按小窗状态恢复播放；但随后 PiP stop 触发的 _pipChanged 用当时滞后的 lifecycle（App 还没从后台回前台、PiP 又已退出）判定为不可见，setForeground(false) 把刚恢复的播放又暂停；同时系统补发的 setPlaying 转发会把暂停翻成播放。本版在返回后开启 2 秒恢复窗口：期间禁止用 lifecycle 覆盖播放状态、屏蔽系统补发的 play/pause 转发，让播放状态只由小窗最后状态决定。
