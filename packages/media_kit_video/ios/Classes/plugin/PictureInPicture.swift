@@ -92,7 +92,11 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
       return
     }
     controller.canStartPictureInPictureAutomaticallyFromInline = autoEnter
-    if self.playing != playing {
+    // PiP 激活期间，小窗里的播放/暂停是权威状态（由 setPlaying 回调更新）。
+    // Dart 回传的 playing 来自 player.pause()/play() 的异步结果，用户在小窗
+    // 点暂停后它仍可能是旧值 true；若此时覆盖 self.playing，返回全屏就会把
+    // 「暂停」误判成「播放」，被系统默认恢复逻辑翻回去。故激活期间不覆盖。
+    if !controller.isPictureInPictureActive, self.playing != playing {
       self.playing = playing
       controller.invalidatePlaybackState()
     }

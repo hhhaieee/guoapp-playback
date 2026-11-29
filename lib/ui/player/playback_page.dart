@@ -42,6 +42,10 @@ class _PlaybackPageState extends State<PlaybackPage> {
   bool _locked = false;
   Player? _bound;
   StreamSubscription<bool>? _playing;
+  // 系统画中画需要 mpv 的真实播放位置持续驱动原生时间轴。session 内部的
+  // position 监听只更新弹幕/预加载，不会 notifyListeners 到本页，因此这里
+  // 单独监听 position，把最新位置经 _pip.update 传给 Swift。
+  StreamSubscription<Duration>? _pipPosition;
 
   PlaybackSession get _session => widget.handle.session;
 
@@ -79,6 +83,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _pip.clear();
     if (_pip.window) unawaited(_restore());
     unawaited(_playing?.cancel());
+    unawaited(_pipPosition?.cancel());
     _pageScope.dispose();
     if (_padFullscreen.value) _applyPadFullscreen(false);
     _padFullscreen.dispose();
@@ -120,7 +125,36 @@ class _PlaybackPageState extends State<PlaybackPage> {
     if (identical(player, _bound)) return;
     _bound = player;
     unawaited(_playing?.cancel());
+    unawaited(_pipPosition?.cancel());
     _playing = player.stream.playing.listen((_) => _sync());
+    // position 变化只喂给画中画时间轴，不触发整页 setState。
+    // _pip.update 内部按 0.5 秒去重，高频调用不会产生高频原生通信。
+    _pipPosition = player.stream.position.listen((_) => _syncPipPosition());
+  }
+
+  /// 仅把播放状态与真实位置同步给系统画中画（iOS 真 PiP 时间轴驱动）。
+  void _syncPipPosition() {
+    if (!mounted) return;
+    final session = _session;
+    final iosVideo =
+        Platform.isIOS &&
+        !session.audio &&
+        (session.ready && session.aspectKnown || _pip.active);
+    if (!iosVideo) return;
+    _pip.update(
+      aspectRatio: session.aspectRatio,
+      playing: session.player.state.playing,
+      hasPrevious: session.hasPrevious,
+      hasNext: session.hasNext,
+      iosPlayer: session.player,
+      autoEnter:
+          session.player.state.playing &&
+          !_television &&
+          !_audio &&
+          widget.store.playbackPreferences.autoPictureInPicture,
+      duration: session.player.state.duration,
+      position: session.player.state.position,
+    );
   }
 
   void _sync() {
