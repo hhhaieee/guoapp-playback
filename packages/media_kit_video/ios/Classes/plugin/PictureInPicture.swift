@@ -19,11 +19,15 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
   private var hasFrame = false
   private var possibleObservation: NSKeyValueObservation?
 
-  // 媒体时间轴：系统据此启用快进按钮并推进进度条。直接推送 host 时钟时间戳
-  // 配合无限 timeRange 会被判定为直播流、禁用跳转；改为有限的媒体时间范围。
+  // 媒体时间轴：PTS 必须由 Dart 传入的 mpv 真实播放位置驱动，系统才能正确
+  // 显示进度、启用快进/快退按钮。host 时钟只用于两次位置更新之间的平滑推进；
+  // 只用 host 时钟推算会与真实进度脱节，快进时时间轴被 clamp 顶死而失效。
   private var mediaDuration: Double = 0
-  private var mediaTimeBase: Double = 0
+  private var mediaPosition: Double = 0
   private var timeAnchor: CFTimeInterval = 0
+  // 快进/快退后乐观推进了本地时间轴，短时间内忽略真实 position 回传，
+  // 避免 seek 完成前的旧 position 把时间轴拉回、使跳转看起来失效。
+  private var seekPendingUntil: CFTimeInterval = 0
   // 画中画「返回全屏」期间忽略系统默认的 setPlaying 回调，避免覆盖用户在
   // 小窗里已选择的播放/暂停状态。
   private var restoring = false
@@ -45,7 +49,9 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
     }
   }
 
-  func update(handle: Int64?, playing: Bool, autoEnter: Bool, duration: Double) {
+  func update(
+    handle: Int64?, playing: Bool, autoEnter: Bool, duration: Double, position: Double
+  ) {
     if self.selectedHandle != handle {
       if self.selectedHandle == nil, handle != nil {
         let session = AVAudioSession.sharedInstance()
@@ -54,15 +60,26 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
       }
       self.selectedHandle = handle
       hasFrame = false
-      // 新片源：时间轴归零，重新以 host 时钟为锚点。
-      mediaTimeBase = 0
+      // 新片源：时间轴重置到传入的真实位置，以 host 时钟为插值锚点。
+      mediaPosition = position.isFinite && position >= 0 ? position : 0
       timeAnchor = CACurrentMediaTime()
+      seekPendingUntil = 0
       layer.flushAndRemoveImage()
       controller.invalidatePlaybackState()
       publishAvailability()
     }
     if duration.isFinite && duration > 0 && abs(duration - mediaDuration) > 0.5 {
       mediaDuration = duration
+      controller.invalidatePlaybackState()
+    }
+    // 用 mpv 的真实位置持续校准时间轴（快进/快退后 position 会跳变）。
+    // 只在位置明显变化时重置锚点，避免每次微小抖动都打断平滑插值。
+    // 跳转后 1.5 秒内跳过校准，让 mpv 的真实 seek 先完成。
+    let now = CACurrentMediaTime()
+    if now >= seekPendingUntil,
+       position.isFinite && position >= 0, abs(position - mediaPosition) > 0.4 {
+      mediaPosition = position
+      timeAnchor = now
       controller.invalidatePlaybackState()
     }
     if handle == nil {
@@ -129,10 +146,13 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
     guard CMVideoFormatDescriptionCreateForImageBuffer(
       allocator: kCFAllocatorDefault, imageBuffer: buffer, formatDescriptionOut: &format
     ) == noErr, let format else { return }
-    // 使用媒体时间轴（而非 host 绝对时间），让系统能把它映射到有限的
-    // timeRange，从而显示进度并启用快进/快退按钮。
+    // PTS 以 mpv 真实位置为基准，播放时叠加 host 时钟增量做帧间平滑推进。
+    // 这样 timeRange 内当前时间始终跟随真实进度，快进/快退按钮才可用。
     let elapsed = CACurrentMediaTime() - timeAnchor
-    let mediaSeconds = mediaTimeBase + max(0, elapsed)
+    var mediaSeconds = mediaPosition + (playing ? max(0, elapsed) : 0)
+    if mediaDuration > 0 {
+      mediaSeconds = min(max(0, mediaSeconds), mediaDuration)
+    }
     var timing = CMSampleTimingInfo(
       duration: .invalid,
       presentationTimeStamp: CMTime(seconds: mediaSeconds, preferredTimescale: 1_000_000),
@@ -239,8 +259,9 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
       // 「继续播放」还是「保持暂停」，避免系统默认恢复播放覆盖用户意图。
       restoring = true
       channel.invokeMethod("pictureInPictureRestore", arguments: ["playing": playing])
-      // 系统可能在恢复期间额外发一次 setPlaying，短时间内忽略以免状态翻转。
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+      // 系统可能在恢复回调之后、App 回前台的过程中再发一次 setPlaying，
+      // 屏蔽窗口需覆盖这段时间，否则「暂停返回」会被默认恢复播放翻转。
+      DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
         self?.restoring = false
       }
     }
@@ -249,7 +270,12 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
 
   func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
     // 恢复期内忽略系统默认的播放指令，保持用户在小窗里选择的状态。
+    // 同时同步本地状态：用户在小窗点播放/暂停后，restore 回传的状态必须是最新的。
     guard !restoring else { return }
+    if self.playing != playing {
+      self.playing = playing
+      controller.invalidatePlaybackState()
+    }
     channel.invokeMethod("pictureInPictureAction", arguments: ["action": playing ? "play" : "pause"])
   }
 
@@ -275,20 +301,26 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
     _ controller: AVPictureInPictureController, skipByInterval skipInterval: CMTime,
     completion completionHandler: @escaping () -> Void
   ) {
-    // 系统画中画的快进/快退按钮走这里：本地推进媒体时间轴让进度即时响应，
-    // 同时把秒数转发给 Dart，由 mpv 执行真实 seek（正为快进、负为快退）。
+    // 系统画中画的快进/快退按钮走这里：把秒数转发给 Dart，由 mpv 执行真实
+    // seek（正为快进、负为快退）。seek 后 Dart 的 position 流会经 update 回传，
+    // 时间轴由真实位置校准——不再本地推算，避免快进被 clamp 顶死。
     let seconds = skipInterval.seconds.isFinite ? skipInterval.seconds : 0
     if seconds != 0 {
-      mediaTimeBase = max(0, mediaTimeBase + seconds)
-      timeAnchor = CACurrentMediaTime()
+      // 先按目标位置乐观推进本地时间轴，让进度条即时响应；随后被真实位置校正。
+      var target = mediaPosition + seconds
       if mediaDuration > 0 {
-        mediaTimeBase = min(mediaTimeBase, mediaDuration)
+        target = min(max(0, target), mediaDuration)
+      } else {
+        target = max(0, target)
       }
+      mediaPosition = target
+      timeAnchor = CACurrentMediaTime()
+      seekPendingUntil = timeAnchor + 1.5
+      channel.invokeMethod("pictureInPictureAction", arguments: [
+        "action": "seek",
+        "seconds": seconds,
+      ])
     }
-    channel.invokeMethod("pictureInPictureAction", arguments: [
-      "action": "seek",
-      "seconds": seconds,
-    ])
     completionHandler()
   }
 }

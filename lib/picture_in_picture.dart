@@ -63,7 +63,7 @@ class PictureInPicture extends ChangeNotifier {
   double? _windowRatio;
   Timer? _timer;
   Map<String, Object>? _sent;
-  ({Player player, bool playing, bool autoEnter, double duration})? _iosSent;
+  ({Player player, bool playing, bool autoEnter, double duration, double position})? _iosSent;
   int _iosUpdate = 0;
   ({Rect bounds, bool maximized, bool fullScreen})? _macRestore;
 
@@ -165,6 +165,7 @@ class PictureInPicture extends ChangeNotifier {
     required bool autoEnter,
     Player? iosPlayer,
     Duration duration = Duration.zero,
+    Duration position = Duration.zero,
   }) {
     if (!_system || !_supported) return;
     if (_ios) {
@@ -172,18 +173,24 @@ class PictureInPicture extends ChangeNotifier {
         clear();
         return;
       }
-      // duration 取整到 0.5 秒，避免频繁微小变化触发重复的原生调用。
+      // duration/position 取整到 0.5 秒，避免频繁微小变化触发重复的原生调用。
+      // position 是 Swift 画中画时间轴的真实基准，必须随 seek 及时回传。
       final durationSeconds = (duration.inMilliseconds / 500).round() / 2;
+      final positionSeconds = (position.inMilliseconds / 500).round() / 2;
       final next = (
         player: iosPlayer,
         playing: playing,
         autoEnter: autoEnter,
         duration: durationSeconds,
+        position: positionSeconds,
       );
       if (_iosSent == next) return;
       _iosSent = next;
       unawaited(
-        _updateIOS(iosPlayer, playing, autoEnter, durationSeconds, ++_iosUpdate),
+        _updateIOS(
+          iosPlayer, playing, autoEnter, durationSeconds, positionSeconds,
+          ++_iosUpdate,
+        ),
       );
       return;
     }
@@ -208,6 +215,7 @@ class PictureInPicture extends ChangeNotifier {
     bool playing,
     bool autoEnter,
     double duration,
+    double position,
     int revision,
   ) async {
     try {
@@ -218,6 +226,7 @@ class PictureInPicture extends ChangeNotifier {
         'playing': playing,
         'autoEnter': autoEnter,
         'duration': duration,
+        'position': position,
       });
     } catch (_) {}
   }

@@ -143,6 +143,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
           !_audio &&
           widget.store.playbackPreferences.autoPictureInPicture,
       duration: session.player.state.duration,
+      position: session.player.state.position,
     );
     _pip.resize(session.aspectRatio);
   }
@@ -193,10 +194,12 @@ class _PlaybackPageState extends State<PlaybackPage> {
   /// 小窗在播则继续播，小窗已暂停则保持暂停，不被系统默认恢复播放覆盖。
   void _pipRestored(bool playing) {
     _session.setLocked(false);
-    final nowPlaying = _session.player.state.playing;
-    if (playing && !nowPlaying) {
+    // 无条件按小窗里的播放状态幂等设置：在播则续播、暂停则保持暂停。
+    // 不比较 player.state.playing —— 恢复瞬间它可能还没反映 PiP 里的操作，
+    // 比较会导致判断失效。两个方法都是幂等的，重复调用无副作用。
+    if (playing) {
       _session.resumeFromPictureInPicture();
-    } else if (!playing && nowPlaying) {
+    } else {
       _session.pauseFromPictureInPicture();
     }
   }

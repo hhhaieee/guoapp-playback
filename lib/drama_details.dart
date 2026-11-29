@@ -102,7 +102,8 @@ class DramaDetails extends ChangeNotifier {
     } catch (_) {}
     // 站源模块的 seasons 接口失效（如红果 album_series_ids 停止返回多季）时，
     // 退回 App 层按剧名搜索同名各季，避免选集面板的「季」标签消失。
-    if (seasons.length < 2 && hongguoSeriesInfo(_drama) != null) {
+    // 用当前剧集的 source（含百宝袋安装的红果），不局限于内置 hongguo。
+    if (seasons.length < 2) {
       final found = await _searchSeriesSeasons(generation);
       if (found.length > seasons.length) seasons = found;
     }
@@ -112,16 +113,21 @@ class DramaDetails extends ChangeNotifier {
   }
 
   Future<List<DramaSeason>> _searchSeriesSeasons(int generation) async {
-    final info = hongguoSeriesInfo(_drama);
-    if (info == null) return const [];
+    final source = _drama.source;
+    // 剧名带「第X季」后缀时直接解析；不带时给默认 unit 让解析器构造
+    // season=1 的信息，再由 hongguoSeriesEntries 从搜索结果反推各季。
+    final info =
+        hongguoSeriesInfo(_drama, sourceId: source) ??
+        hongguoSeriesInfo(_drama, unit: '季', sourceId: source);
+    if (info == null || _drama.title.trim().isEmpty) return const [];
     try {
       final page = await repository.catalog(
-        _drama.source,
+        source,
         query: info.baseTitle,
         page: 1,
       );
       if (!_current(generation)) return const [];
-      final entries = hongguoSeriesEntries(_drama, page.items);
+      final entries = hongguoSeriesEntries(_drama, page.items, sourceId: source);
       return [
         for (final entry in entries)
           DramaSeason(number: entry.season, drama: entry.drama),

@@ -87,8 +87,12 @@ int? _seasonNumber(String label) {
   return number >= 1 && number <= _hongguoSeriesLimit ? number : null;
 }
 
-HongguoSeriesInfo? hongguoSeriesInfo(Drama drama, {String? unit}) {
-  if (drama.source != hongguoSourceId) return null;
+HongguoSeriesInfo? hongguoSeriesInfo(
+  Drama drama, {
+  String? unit,
+  String sourceId = hongguoSourceId,
+}) {
+  if (drama.source != sourceId) return null;
   final title = drama.title.trim();
   final match = _seasonSuffix.firstMatch(title);
   if (match == null) {
@@ -115,17 +119,18 @@ HongguoSeriesInfo? hongguoSeriesInfo(Drama drama, {String? unit}) {
 
 List<HongguoSeriesEntry> hongguoSeriesEntries(
   Drama anchor,
-  Iterable<Drama> candidates,
-) {
-  if (anchor.source != hongguoSourceId) return const [];
-  var anchorInfo = hongguoSeriesInfo(anchor);
+  Iterable<Drama> candidates, {
+  String sourceId = hongguoSourceId,
+}) {
+  if (anchor.source != sourceId) return const [];
+  var anchorInfo = hongguoSeriesInfo(anchor, sourceId: sourceId);
   String key, unit;
   int anchorSeason;
   if (anchorInfo == null) {
     final baseKey = normalizedSearchText(anchor.title);
     final groups = <String, List<HongguoSeriesInfo>>{};
     for (final drama in candidates) {
-      final info = hongguoSeriesInfo(drama);
+      final info = hongguoSeriesInfo(drama, sourceId: sourceId);
       if (info != null && info.key == baseKey) {
         (groups[info.unit] ??= []).add(info);
       }
@@ -148,7 +153,7 @@ List<HongguoSeriesEntry> hongguoSeriesEntries(
     key = baseKey;
     unit = best.first.key;
     anchorSeason = 1;
-    anchorInfo = hongguoSeriesInfo(anchor, unit: unit);
+    anchorInfo = hongguoSeriesInfo(anchor, unit: unit, sourceId: sourceId);
   } else {
     key = anchorInfo.key;
     unit = anchorInfo.unit;
@@ -157,8 +162,8 @@ List<HongguoSeriesEntry> hongguoSeriesEntries(
   if (anchorInfo == null) return const [];
   final byId = <String, HongguoSeriesEntry>{};
   for (final drama in [anchor, ...candidates]) {
-    if (drama.source != hongguoSourceId) continue;
-    final info = hongguoSeriesInfo(drama, unit: unit);
+    if (drama.source != sourceId) continue;
+    final info = hongguoSeriesInfo(drama, unit: unit, sourceId: sourceId);
     if (info == null || info.key != key || info.unit != unit) continue;
     byId[drama.id] = HongguoSeriesEntry(
       drama: drama,
