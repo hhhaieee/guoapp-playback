@@ -1184,7 +1184,12 @@ class PlaybackSession extends ChangeNotifier {
   void togglePlayback() {
     if (!_usable || !ready) return;
     endBoost();
-    _playIntent = !player.state.playing;
+    // 【竞态根因】绝不能用 player.state.playing 翻转：画中画/控制中心会在
+    // 同一毫秒连发 pause→seek→play，mpv 的 playing 是异步的，每次都读到旧值，
+    // 翻转错乱 → _playIntent 被错误置 false → 播放器/控制中心显示暂停。
+    // _playIntent 是同步维护的意图真相源（paused 即 !_playIntent），翻它才对，
+    // 随后按它幂等设置 player，连发多少次都不会错乱。
+    _playIntent = !_playIntent;
     _health.reset();
     if (_playIntent) {
       _cancelStandbyIdle();
@@ -1208,18 +1213,14 @@ class PlaybackSession extends ChangeNotifier {
         unawaited(
           player
               .seek(position)
-              .then(
-                (_) => player.state.playing
-                    ? Future<void>.value()
-                    : player.playOrPause(),
-              )
+              .then((_) => _playIntent ? player.play() : player.pause())
               .catchError((Object _) {}),
         );
       } else {
-        unawaited(player.playOrPause());
+        unawaited(_playIntent ? player.play() : player.pause());
       }
     } else {
-      unawaited(player.playOrPause());
+      unawaited(_playIntent ? player.play() : player.pause());
     }
     if (!_playIntent) unawaited(saveProgress());
     _syncDanmaku();
