@@ -2,6 +2,10 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.0.69+181
+
+- 【真正根因】修复画中画返回后「在播变暂停」。2.0.68 加的恢复保护日志一条都没触发——诊断日志证实 restore 时 lifecycle 已是 resumed，根本没有后到的 setForeground(false)，2.0.68 改错了地方。真正原因：在画中画里快进 +10s 后，seek 看门狗在 5 秒后（恰好是返回全屏之后）用滞后的 position 误判「跳转未生效」，触发 _reopen 重建播放器，画面被重置成暂停。日志铁证：`19.4 [Play] 跳转未生效 目标=11s 位置=14s，重新打开当前线路` → `19.4 喂给SW duration=0 playing=false`。本版两处修复：① seek 看门狗放宽判定——只要当前位置已越过目标（说明 seek 生效、正常在播）就不重开，避免误判；② 画中画返回后 6 秒守护，每秒检查，用户明确要播且在前台却被被动暂停时用幂等 resume 拉回（用户主动暂停、真切后台均不干扰）。
+
 ## 2.0.68+180
 
 - 修复画中画返回全屏后「在播变暂停」。2.0.67 的恢复窗口只加在 PlaybackPage._pipChanged，且仅 2 秒；真机复现显示暂停发生在 restore 后约 3.2 秒——此时窗口已过期，且竖屏视频走 PortraitPlayerPage，它有自己的 didChangeAppLifecycleState → setForeground(playerVisible(stale lifecycle))，这条路径根本不经过 PlaybackPage，2.0.67 完全挡不住。本版把恢复保护下沉到 PlaybackSession.setForeground：restore 时开启保护（5 秒超时兜底），期间所有后到的 setForeground(false) 一律忽略，直到 App 真正 setForeground(true) 回前台才按小窗最后状态对齐一次。一处覆盖所有播放器页面（竖屏/横屏/窗格/电视），在播返回续播、暂停返回保持暂停。

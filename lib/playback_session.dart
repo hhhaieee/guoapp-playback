@@ -245,6 +245,9 @@ class PlaybackSession extends ChangeNotifier {
   Timer? _standbyIdleTimer;
   Timer? _resumeTimer;
   Timer? _seekWatchdog;
+  // 画中画返回守护：restore 后短时周期检查，用幂等 resume 对抗把播放态
+  // 翻成暂停的滞后事件（seek watchdog 重开、toggle 竞态等）。
+  Timer? _pipRestoreGuardTimer;
   DateTime? _pausedSince;
   DateTime? _sleepAt;
   int _sleepMinutes = 0;
@@ -1325,6 +1328,12 @@ class PlaybackSession extends ChangeNotifier {
         if (!_seekWatchStillValid(ticket)) return;
         final position = player.state.position;
         if ((position - target).abs() <= const Duration(seconds: 2)) return;
+        // 位置仍在前进（即使已越过目标）说明 seek 生效、播放器正常在播，
+        // 绝不能重开线路。此前画中画快进后 5 秒，position 已越过 target 却
+        // 因 settled 相近被误判「跳转未生效」触发 _reopen，把画面重置成暂停，
+        // 用户表现为「返回全屏后变暂停」。只要没有「明显落后目标且停滞」
+        // 就不判失败。
+        if (position >= target) return;
         if (position > settled! + const Duration(milliseconds: 800)) return;
         DiaryService.add(
           '[Play] 跳转未生效 目标=${target.inSeconds}s '
@@ -1662,8 +1671,28 @@ class PlaybackSession extends ChangeNotifier {
   void beginPipRestore(bool playing) {
     _pipRestorePending = true;
     _pipRestorePlaying = playing;
-    _pipRestoreGuardUntil = DateTime.now().add(const Duration(seconds: 5));
+    _pipRestoreGuardUntil = DateTime.now().add(const Duration(seconds: 6));
+    _pipRestoreGuardTimer?.cancel();
+    if (!playing) return; // 小窗本就暂停：不需要对抗「被暂停」。
+    // 守护期每 1 秒检查一次：用户明确要播（_playIntent）且 App 在前台
+    // （_foreground）却被暂停，就用幂等 resume 拉回。用户主动暂停会把
+    // _playIntent 置 false，守护不会干扰；App 真切后台 _foreground=false，
+    // 守护也不干扰。只拦「刚返回后 5~6 秒的滞后误暂停」。
+    _pipRestoreGuardTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      final expired = _pipRestoreGuardUntil == null ||
+          DateTime.now().isAfter(_pipRestoreGuardUntil!);
+      if (expired || _closed || !_foreground) {
+        _pipRestoreGuardTimer?.cancel();
+        _pipRestoreGuardTimer = null;
+        return;
+      }
+      if (_playIntent && ready && !player.state.playing) {
+        DiaryService.add('[Play] 画中画返回守护：检测到被动暂停，重新续播');
+        _resume();
+      }
+    });
   }
+
 
   /// 画中画返回时「小窗在播」→ 显式恢复播放（幂等，不用翻转语义）。
   void resumeFromPictureInPicture() => _resume();
@@ -1754,6 +1783,7 @@ class PlaybackSession extends ChangeNotifier {
     _sleepTimer?.cancel();
     _standbyIdleTimer?.cancel();
     _resumeTimer?.cancel();
+    _pipRestoreGuardTimer?.cancel();
     if (_volumeTimer != null) _saveVolume();
     for (final subscription in _subscriptions) {
       unawaited(subscription.cancel());
