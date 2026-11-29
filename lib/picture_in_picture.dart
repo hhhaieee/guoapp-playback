@@ -12,6 +12,9 @@ import 'window_on_top.dart';
 
 typedef MiniWindowFrame = ({double left, double top, double extent});
 
+/// 系统画中画发出的操作。[seconds] 仅 seek 动作携带（快进为正、快退为负）。
+typedef PictureInPictureAction = void Function(String action, [double? seconds]);
+
 const desktopMinimumSize = Size(960, 640);
 const _miniExtent = 480.0;
 
@@ -45,7 +48,8 @@ class PictureInPicture extends ChangeNotifier {
   bool get _system => _ios || defaultTargetPlatform == TargetPlatform.android;
   MethodChannel get _channel => _ios ? _iosChannel : AppDevice.channel;
 
-  void Function(String action)? onAction;
+  PictureInPictureAction? onAction;
+  VoidCallback? onRestore;
   bool _supported = false;
   bool _iosPossible = false;
   bool _active = false;
@@ -104,9 +108,17 @@ class PictureInPicture extends ChangeNotifier {
         _iosPossible = possible;
         notifyListeners();
       case 'pictureInPictureAction':
-        if (arguments case {'action': final String action}) {
-          onAction?.call(action);
+        if (arguments is Map && arguments['action'] is String) {
+          // play/pause/toggle 不带 seconds；seek 才带。
+          final action = arguments['action'] as String;
+          final seconds = arguments['seconds'];
+          onAction?.call(
+            action,
+            seconds is num ? seconds.toDouble() : null,
+          );
         }
+      case 'pictureInPictureRestore':
+        onRestore?.call();
     }
   }
 

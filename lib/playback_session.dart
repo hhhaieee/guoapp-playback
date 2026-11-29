@@ -265,6 +265,10 @@ class PlaybackSession extends ChangeNotifier {
   bool _foreground = true;
   bool _visible = true;
   bool _playIntent = true;
+  // 系统画中画激活标志。PiP 期间后台播放被互斥关闭，但控制中心/线控/
+  // 画中画自身的「上一集/下一集」命令仍必须发布，否则选集面板切季、
+  // 切集指令到不了 Dart。由播放器页面在画中画状态变化时更新。
+  bool _pipActive = false;
   bool _pendingError = false;
   bool _boosting = false;
   bool _boostLocked = false;
@@ -416,17 +420,17 @@ class PlaybackSession extends ChangeNotifier {
   void _syncMedia() {
     if (_closed) return;
     final controls = MediaControls.instance;
-    if (!_engaged || !_usable || store.locked) {
+    // 画中画激活时后台播放被互斥关闭，但仍需保留媒体控制：控制中心/线控/
+    // 画中画自身的上一集/下一集/换季命令必须由本 App 接收，否则切集指令
+    // 到不了 Dart。
+    final keepControls = _pipActive || (_backgroundPlayback && _engaged);
+    if (!keepControls || !_engaged || !_usable || store.locked) {
       controls.release(this);
       return;
     }
-    if (!_playIntent && !controls.owns(this)) return;
+    if (!_playIntent && !_pipActive && !controls.owns(this)) return;
     final state = player.state;
     final playing = _playIntent && state.playing;
-    if (!_backgroundPlayback) {
-      controls.track(this, playing, _mediaCommand);
-      return;
-    }
     final opened = ready && _openedIndex == _index;
     controls.update(
       this,
@@ -434,8 +438,8 @@ class PlaybackSession extends ChangeNotifier {
         title: detail.drama.title,
         subtitle: episode.title,
         artwork: repository.knownCover(detail.drama) ?? '',
-        active: _playIntent && _error == null,
-        playing: playing,
+        active: _pipActive || (_playIntent && _error == null),
+        playing: _pipActive || playing,
         position: opened ? state.position : Duration.zero,
         duration: opened ? state.duration : Duration.zero,
         rate: state.rate,
@@ -444,6 +448,14 @@ class PlaybackSession extends ChangeNotifier {
       ),
       _mediaCommand,
     );
+  }
+
+  /// 由播放器页面在画中画启动/结束时调用。画中画期间强制保留系统媒体控制，
+  /// 让切集/换季命令能送达（后台播放此时被互斥关闭）。
+  void setPipActive(bool active) {
+    if (_closed || _pipActive == active) return;
+    _pipActive = active;
+    _syncMedia();
   }
 
   void _mediaCommand(MediaCommand command, Duration? position) {

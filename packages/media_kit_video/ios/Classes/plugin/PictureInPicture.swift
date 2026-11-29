@@ -26,7 +26,10 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
     super.init()
     layer.videoGravity = .resizeAspect
     controller.delegate = self
-    controller.requiresLinearPlayback = true
+    // 允许画中画显示快进/快退按钮（skipByInterval），否则系统不展示跳转控件。
+    controller.requiresLinearPlayback = false
+    // 系统切集/锁屏控件由 MPNowPlayingInfoCenter 驱动，交由 AppDelegate 的
+    // MediaControls 绑定 MPRemoteCommandCenter 命令，这里只控制线性播放开关。
     possibleObservation = controller.observe(\.isPictureInPicturePossible, options: [.new]) {
       [weak self] _, _ in
       DispatchQueue.main.async { self?.publishAvailability() }
@@ -210,7 +213,13 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
     _ controller: AVPictureInPictureController,
     restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void
   ) {
-    completion(selectedHandle != nil)
+    let restore = selectedHandle != nil
+    if restore {
+      // 画中画点「返回」时通知 Dart 解除播放器画面锁（防误触锁），
+      // 让用户回到前台就能直接操作播放器。
+      channel.invokeMethod("pictureInPictureRestore", arguments: nil)
+    }
+    completion(restore)
   }
 
   func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
@@ -233,6 +242,12 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
     _ controller: AVPictureInPictureController, skipByInterval skipInterval: CMTime,
     completion completionHandler: @escaping () -> Void
   ) {
+    // 系统画中画的快进/快退按钮走这里。把秒数转发给 Dart，由播放器执行 seek。
+    let seconds = skipInterval.seconds.isFinite ? skipInterval.seconds : 0
+    channel.invokeMethod("pictureInPictureAction", arguments: [
+      "action": "seek",
+      "seconds": seconds,
+    ])
     completionHandler()
   }
 }

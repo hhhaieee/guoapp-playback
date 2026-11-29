@@ -64,6 +64,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _padFullscreen.addListener(_padFullscreenChanged);
     _pip.addListener(_pipChanged);
     _pip.onAction = _action;
+    _pip.onRestore = _pipRestored;
     _bind();
     WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
   }
@@ -74,6 +75,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _session.removeListener(_changed);
     _pip.removeListener(_pipChanged);
     if (_pip.onAction == _action) _pip.onAction = null;
+    if (_pip.onRestore == _pipRestored) _pip.onRestore = null;
     _pip.clear();
     if (_pip.window) unawaited(_restore());
     unawaited(_playing?.cancel());
@@ -150,6 +152,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
     if (shown && !_shown) _closeRoutesAbove();
     if (!shown && _shown) _pageScope.requestFocus();
     _shown = shown;
+    // 系统画中画激活期间保留媒体控制，控制中心/线控/画中画的换集、
+    // 选集面板切季命令才能送达（此时后台播放被互斥关闭）。
+    if (Platform.isIOS) _session.setPipActive(_pip.systemWindowActive);
     if (!_television) {
       _session.setForeground(
         playerVisible(WidgetsBinding.instance.lifecycleState),
@@ -165,7 +170,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
     Navigator.of(context).popUntil((other) => other == route);
   }
 
-  void _action(String action) {
+  void _action(String action, [double? seconds]) {
     switch (action) {
       case 'play':
         if (!_session.player.state.playing) _session.togglePlayback();
@@ -177,7 +182,15 @@ class _PlaybackPageState extends State<PlaybackPage> {
         unawaited(_session.previous());
       case 'next':
         unawaited(_session.next());
+      case 'seek':
+        // 系统画中画快进/快退按钮：按系统给的秒数相对跳转。
+        if (seconds != null) _session.seekBy(seconds.round());
     }
+  }
+
+  /// 画中画点「返回」时解除播放器画面锁，回到前台即可直接操作。
+  void _pipRestored() {
+    _session.setLocked(false);
   }
 
   Future<void> _enterMini() async {
