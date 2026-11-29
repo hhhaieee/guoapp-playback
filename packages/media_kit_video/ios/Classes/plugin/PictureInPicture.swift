@@ -309,10 +309,20 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
       diag("[PiP/SW] timeRange 无效 hasFrame=\(hasFrame) duration=\(mediaDuration)", unique: true)
       return .invalid
     }
-    diag("[PiP/SW] timeRange 有效 duration=\(mediaDuration)", unique: true)
+    // 【根因修复】Apple 要求有限 timeRange 必须包含 display layer timebase 的
+    // currentTime。我们给 sample 加了 kCMSampleAttachmentKey_DisplayImmediately，
+    // timebase 走 host 时钟(CACurrentMediaTime，数万秒)，而非媒体时间轴(0~时长)。
+    // 若继续返回 [0, mediaDuration]，currentTime 远在 end 之外，系统判定"已到片尾"
+    // → 快进按钮永久置灰、快退却正常（与真实时长、position 无关）。
+    // 修法(StackOverflow 同案例 + swiftui-pipify)：以 host 时钟为基准构造 range，
+    // 末端再预留 20s，保证 skipForward(+10) 永不被判越界而置灰。
+    let now = CACurrentMediaTime()
+    let start = now - mediaPosition
+    let span = mediaDuration + 20
+    diag("[PiP/SW] timeRange host基准 pos=\(mediaPosition) start=\(start) span=\(span)", unique: true)
     return CMTimeRange(
-      start: .zero,
-      duration: CMTime(seconds: mediaDuration, preferredTimescale: 1_000_000)
+      start: CMTime(seconds: start, preferredTimescale: 1_000_000),
+      duration: CMTime(seconds: span, preferredTimescale: 1_000_000)
     )
   }
 
