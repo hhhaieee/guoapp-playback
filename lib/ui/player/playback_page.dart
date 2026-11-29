@@ -210,10 +210,14 @@ class _PlaybackPageState extends State<PlaybackPage> {
   void _action(String action, [double? seconds]) {
     DiaryService.add('[PiP/D] ★执行action=$action seconds=$seconds 当前pos=${_session.player.state.position}');
     switch (action) {
+      // 系统画中画点快进/后退时，iOS 会在同一瞬间连发 pause→seek→play。
+      // 绝不能用 togglePlayback() 的翻转语义：pause 尚未异步生效时 play 读到的
+      // player.state.playing 仍是旧值 true，导致 play 被跳过、播放器停在暂停态，
+      // 表现为「快进失效 / 后退时好时坏」。改用幂等的显式设置，不受异步状态影响。
       case 'play':
-        if (!_session.player.state.playing) _session.togglePlayback();
+        _session.resumeFromPictureInPicture();
       case 'pause':
-        if (_session.player.state.playing) _session.togglePlayback();
+        _session.pauseFromPictureInPicture();
       case 'toggle':
         _session.togglePlayback();
       case 'previous':
