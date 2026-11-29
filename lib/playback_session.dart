@@ -1295,6 +1295,7 @@ class PlaybackSession extends ChangeNotifier {
     try {
       await player.seek(target);
       succeeded = true;
+      DiaryService.add('[PiP/D] seekTo 成功 目标=${target.inSeconds}s 落点=${player.state.position.inSeconds}s');
     } catch (error) {
       DiaryService.add('[Play] 跳转失败 目标=${target.inSeconds}s：$error');
     } finally {
@@ -1338,11 +1339,15 @@ class PlaybackSession extends ChangeNotifier {
 
   Duration? seekBy(int seconds) {
     final duration = player.state.duration;
+    DiaryService.add(
+      '[PiP/D] seekBy seconds=$seconds ready=$ready duration=${duration.inSeconds}s 当前pos=${player.state.position.inSeconds}s',
+    );
     if (!ready || duration <= Duration.zero) return null;
     final target = Duration(
       milliseconds: (player.state.position.inMilliseconds + seconds * 1000)
           .clamp(0, duration.inMilliseconds),
     );
+    DiaryService.add('[PiP/D] seekBy →目标=${target.inSeconds}s');
     unawaited(seekTo(target));
     return target;
   }

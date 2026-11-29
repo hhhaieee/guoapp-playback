@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../app_device.dart';
+import '../../diary_service.dart';
 import '../../local_store.dart';
 import '../../picture_in_picture.dart';
 import '../../playback_session.dart';
@@ -207,6 +208,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
   }
 
   void _action(String action, [double? seconds]) {
+    DiaryService.add('[PiP/D] ★执行action=$action seconds=$seconds 当前pos=${_session.player.state.position}');
     switch (action) {
       case 'play':
         if (!_session.player.state.playing) _session.togglePlayback();
@@ -227,6 +229,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
   /// 画中画点「返回」：解除画面锁，并按小窗里最后的播放状态对齐播放器——
   /// 小窗在播则继续播，小窗已暂停则保持暂停，不被系统默认恢复播放覆盖。
   void _pipRestored(bool playing) {
+    DiaryService.add('[PiP/D] ★_pipRestored playing=$playing 当前pos=${_session.player.state.position} 当前playing=${_session.player.state.playing}');
     _session.setLocked(false);
     // 无条件按小窗里的播放状态幂等设置：在播则续播、暂停则保持暂停。
     // 不比较 player.state.playing —— 恢复瞬间它可能还没反映 PiP 里的操作，

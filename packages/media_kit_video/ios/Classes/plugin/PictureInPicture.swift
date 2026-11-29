@@ -32,6 +32,16 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
   // 小窗里已选择的播放/暂停状态。
   private var restoring = false
 
+  // === 诊断版埋点：Swift 事件经 channel 回写 App 日记，便于真机定位 ===
+  private var lastDiag = ""
+  private func diag(_ message: String, unique: Bool = false) {
+    if unique {
+      if message == lastDiag { return }
+      lastDiag = message
+    }
+    channel.invokeMethod("pipDiag", arguments: message)
+  }
+
   var possible: Bool { selectedHandle != nil && hasFrame && controller.isPictureInPicturePossible }
 
   init(channel: FlutterMethodChannel) {
@@ -67,10 +77,12 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
       layer.flushAndRemoveImage()
       controller.invalidatePlaybackState()
       publishAvailability()
+      diag("[PiP/SW] 新片源 handle=\(handle.map(String.init) ?? "nil") 起点=\(mediaPosition) 时长=\(duration)")
     }
     if duration.isFinite && duration > 0 && abs(duration - mediaDuration) > 0.5 {
       mediaDuration = duration
       controller.invalidatePlaybackState()
+      diag("[PiP/SW] 时长更新=\(mediaDuration)")
     }
     // 用 mpv 的真实位置持续校准时间轴（快进/快退后 position 会跳变）。
     // 只在位置明显变化时重置锚点，避免每次微小抖动都打断平滑插值。
@@ -229,6 +241,7 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
   }
 
   func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+    diag("[PiP/SW] DidStart active=true")
     starting = false
     if selectedHandle == nil {
       controller.stopPictureInPicture()
@@ -258,6 +271,7 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
     restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void
   ) {
     let restore = selectedHandle != nil
+    diag("[PiP/SW] 点返回 fullscreen 触发 restore=\(restore) 小窗playing=\(playing)")
     if restore {
       // 画中画点「返回」：进入恢复期并带上小窗里的播放状态，交由 Dart 决定
       // 「继续播放」还是「保持暂停」，避免系统默认恢复播放覆盖用户意图。
@@ -275,6 +289,7 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
   func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
     // 恢复期内忽略系统默认的播放指令，保持用户在小窗里选择的状态。
     // 同时同步本地状态：用户在小窗点播放/暂停后，restore 回传的状态必须是最新的。
+    diag("[PiP/SW] setPlaying=\(playing) restoring=\(restoring) 本地playing=\(self.playing)")
     guard !restoring else { return }
     if self.playing != playing {
       self.playing = playing
@@ -290,7 +305,11 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
   func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
     // 返回有限时间范围，系统才会把画中画识别为点播并启用快进/快退按钮；
     // 无限范围会被判定为直播流，跳转按钮呈灰色禁用。
-    guard hasFrame, mediaDuration.isFinite, mediaDuration > 0 else { return .invalid }
+    guard hasFrame, mediaDuration.isFinite, mediaDuration > 0 else {
+      diag("[PiP/SW] timeRange 无效 hasFrame=\(hasFrame) duration=\(mediaDuration)", unique: true)
+      return .invalid
+    }
+    diag("[PiP/SW] timeRange 有效 duration=\(mediaDuration)", unique: true)
     return CMTimeRange(
       start: .zero,
       duration: CMTime(seconds: mediaDuration, preferredTimescale: 1_000_000)
@@ -309,6 +328,7 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
     // seek（正为快进、负为快退）。seek 后 Dart 的 position 流会经 update 回传，
     // 时间轴由真实位置校准——不再本地推算，避免快进被 clamp 顶死。
     let seconds = skipInterval.seconds.isFinite ? skipInterval.seconds : 0
+    diag("[PiP/SW] ★skipByInterval 收到 seconds=\(seconds) mediaPosition=\(mediaPosition) duration=\(mediaDuration) playing=\(playing)")
     if seconds != 0 {
       // 先按目标位置乐观推进本地时间轴，让进度条即时响应；随后被真实位置校正。
       var target = mediaPosition + seconds
@@ -320,6 +340,7 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
       mediaPosition = target
       timeAnchor = CACurrentMediaTime()
       seekPendingUntil = timeAnchor + 1.5
+      diag("[PiP/SW] →发seek给Dart seconds=\(seconds) target=\(target)")
       channel.invokeMethod("pictureInPictureAction", arguments: [
         "action": "seek",
         "seconds": seconds,

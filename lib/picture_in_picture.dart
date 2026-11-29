@@ -8,6 +8,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app_device.dart';
+import 'diary_service.dart';
 import 'window_on_top.dart';
 
 typedef MiniWindowFrame = ({double left, double top, double extent});
@@ -64,6 +65,7 @@ class PictureInPicture extends ChangeNotifier {
   Timer? _timer;
   Map<String, Object>? _sent;
   ({Player player, bool playing, bool autoEnter, double duration, double position})? _iosSent;
+  ({double duration, double position, bool playing})? _iosDiagSent;
   int _iosUpdate = 0;
   ({Rect bounds, bool maximized, bool fullScreen})? _macRestore;
 
@@ -97,6 +99,9 @@ class PictureInPicture extends ChangeNotifier {
   Future<void> _handle(MethodCall call) async {
     final arguments = call.arguments;
     switch (call.method) {
+      // 诊断版：Swift 侧事件经此回写 App 日记（Swift 的 NSLog 不会进用户可复制的日记）。
+      case 'pipDiag':
+        if (arguments is String) DiaryService.add(arguments);
       case 'pictureInPictureChanged':
         _setActive(arguments is Map && arguments['active'] == true);
       case 'pictureInPicturePending':
@@ -116,13 +121,16 @@ class PictureInPicture extends ChangeNotifier {
           // play/pause/toggle 不带 seconds；seek 才带。
           final action = arguments['action'] as String;
           final seconds = arguments['seconds'];
+          DiaryService.add('[PiP/D] ★收到action=$action seconds=$seconds');
           onAction?.call(
             action,
             seconds is num ? seconds.toDouble() : null,
           );
         }
       case 'pictureInPictureRestore':
-        onRestore?.call(arguments is Map && arguments['playing'] == true);
+        final restorePlaying = arguments is Map && arguments['playing'] == true;
+        DiaryService.add('[PiP/D] ★收到restore playing=$restorePlaying');
+        onRestore?.call(restorePlaying);
     }
   }
 
@@ -186,6 +194,21 @@ class PictureInPicture extends ChangeNotifier {
       );
       if (_iosSent == next) return;
       _iosSent = next;
+      // 诊断版：仅在 seek 类大跳变或时长变化时记，避免每 0.5 秒刷屏。
+      final prev = _iosDiagSent;
+      if (prev == null ||
+          (durationSeconds - prev.duration).abs() >= 0.5 ||
+          (positionSeconds - prev.position).abs() >= 3 ||
+          playing != prev.playing) {
+        DiaryService.add(
+          '[PiP/D] 喂给SW duration=$durationSeconds position=$positionSeconds playing=$playing autoEnter=$autoEnter',
+        );
+      }
+      _iosDiagSent = (
+        duration: durationSeconds,
+        position: positionSeconds,
+        playing: playing,
+      );
       unawaited(
         _updateIOS(
           iosPlayer, playing, autoEnter, durationSeconds, positionSeconds,
