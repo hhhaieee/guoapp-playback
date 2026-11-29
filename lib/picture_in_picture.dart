@@ -15,6 +15,10 @@ typedef MiniWindowFrame = ({double left, double top, double extent});
 /// 系统画中画发出的操作。[seconds] 仅 seek 动作携带（快进为正、快退为负）。
 typedef PictureInPictureAction = void Function(String action, [double? seconds]);
 
+/// 画中画返回全屏回调。[playing] 为小窗里最后的播放状态，供 Dart 决定继续播放
+/// 还是保持暂停。
+typedef PictureInPictureRestore = void Function(bool playing);
+
 const desktopMinimumSize = Size(960, 640);
 const _miniExtent = 480.0;
 
@@ -49,7 +53,7 @@ class PictureInPicture extends ChangeNotifier {
   MethodChannel get _channel => _ios ? _iosChannel : AppDevice.channel;
 
   PictureInPictureAction? onAction;
-  VoidCallback? onRestore;
+  PictureInPictureRestore? onRestore;
   bool _supported = false;
   bool _iosPossible = false;
   bool _active = false;
@@ -59,7 +63,7 @@ class PictureInPicture extends ChangeNotifier {
   double? _windowRatio;
   Timer? _timer;
   Map<String, Object>? _sent;
-  ({Player player, bool playing, bool autoEnter})? _iosSent;
+  ({Player player, bool playing, bool autoEnter, double duration})? _iosSent;
   int _iosUpdate = 0;
   ({Rect bounds, bool maximized, bool fullScreen})? _macRestore;
 
@@ -118,7 +122,7 @@ class PictureInPicture extends ChangeNotifier {
           );
         }
       case 'pictureInPictureRestore':
-        onRestore?.call();
+        onRestore?.call(arguments is Map && arguments['playing'] == true);
     }
   }
 
@@ -160,6 +164,7 @@ class PictureInPicture extends ChangeNotifier {
     required bool hasNext,
     required bool autoEnter,
     Player? iosPlayer,
+    Duration duration = Duration.zero,
   }) {
     if (!_system || !_supported) return;
     if (_ios) {
@@ -167,10 +172,19 @@ class PictureInPicture extends ChangeNotifier {
         clear();
         return;
       }
-      final next = (player: iosPlayer, playing: playing, autoEnter: autoEnter);
+      // duration 取整到 0.5 秒，避免频繁微小变化触发重复的原生调用。
+      final durationSeconds = (duration.inMilliseconds / 500).round() / 2;
+      final next = (
+        player: iosPlayer,
+        playing: playing,
+        autoEnter: autoEnter,
+        duration: durationSeconds,
+      );
       if (_iosSent == next) return;
       _iosSent = next;
-      unawaited(_updateIOS(iosPlayer, playing, autoEnter, ++_iosUpdate));
+      unawaited(
+        _updateIOS(iosPlayer, playing, autoEnter, durationSeconds, ++_iosUpdate),
+      );
       return;
     }
     final next = <String, Object>{
@@ -193,6 +207,7 @@ class PictureInPicture extends ChangeNotifier {
     Player player,
     bool playing,
     bool autoEnter,
+    double duration,
     int revision,
   ) async {
     try {
@@ -202,6 +217,7 @@ class PictureInPicture extends ChangeNotifier {
         'handle': handle,
         'playing': playing,
         'autoEnter': autoEnter,
+        'duration': duration,
       });
     } catch (_) {}
   }

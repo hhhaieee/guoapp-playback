@@ -57,9 +57,11 @@ public class MediaKitVideoPlugin: NSObject, FlutterPlugin {
             ])
           case "updatePictureInPicture":
             let handle = (args?["handle"] as? NSNumber)?.int64Value
+            let duration = (args?["duration"] as? NSNumber)?.doubleValue ?? 0
             pip?.update(
               handle: handle, playing: args?["playing"] as? Bool ?? false,
-              autoEnter: args?["autoEnter"] as? Bool ?? false
+              autoEnter: args?["autoEnter"] as? Bool ?? false,
+              duration: duration
             )
             if let pip, let handle, pip.needsFrame(handle: handle),
                let frame = instance?.videoOutputManager.currentFrame(handle: handle) {

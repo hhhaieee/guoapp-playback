@@ -1621,6 +1621,20 @@ class PlaybackSession extends ChangeNotifier {
     _syncDanmaku();
   }
 
+  /// 画中画返回时「小窗在播」→ 显式恢复播放（幂等，不用翻转语义）。
+  void resumeFromPictureInPicture() => _resume();
+
+  /// 画中画返回时「小窗已暂停」→ 显式保持暂停（幂等）。
+  void pauseFromPictureInPicture() {
+    if (!_usable || !ready) return;
+    _playIntent = false;
+    _pausedSince = DateTime.now();
+    _cancelResumeWatchdog();
+    _scheduleStandbyIdle();
+    unawaited(player.pause());
+    _syncMedia();
+  }
+
   void _setVisible(bool visible) {
     if (_visible == visible) return;
     _visible = visible;

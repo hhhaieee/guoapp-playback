@@ -142,6 +142,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
           !_television &&
           !_audio &&
           widget.store.playbackPreferences.autoPictureInPicture,
+      duration: session.player.state.duration,
     );
     _pip.resize(session.aspectRatio);
   }
@@ -188,9 +189,16 @@ class _PlaybackPageState extends State<PlaybackPage> {
     }
   }
 
-  /// 画中画点「返回」时解除播放器画面锁，回到前台即可直接操作。
-  void _pipRestored() {
+  /// 画中画点「返回」：解除画面锁，并按小窗里最后的播放状态对齐播放器——
+  /// 小窗在播则继续播，小窗已暂停则保持暂停，不被系统默认恢复播放覆盖。
+  void _pipRestored(bool playing) {
     _session.setLocked(false);
+    final nowPlaying = _session.player.state.playing;
+    if (playing && !nowPlaying) {
+      _session.resumeFromPictureInPicture();
+    } else if (!playing && nowPlaying) {
+      _session.pauseFromPictureInPicture();
+    }
   }
 
   Future<void> _enterMini() async {

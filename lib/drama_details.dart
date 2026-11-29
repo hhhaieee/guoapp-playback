@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'core_bridge.dart';
 import 'follow_state.dart';
+import 'hongguo_series.dart';
 import 'local_store.dart';
 import 'models.dart';
 
@@ -95,12 +96,39 @@ class DramaDetails extends ChangeNotifier {
   }
 
   Future<void> _loadSeasons(int generation) async {
+    List<DramaSeason> seasons = const [];
     try {
-      final seasons = await repository.seasons(_drama);
-      if (!_current(generation)) return;
-      _seasons = seasons;
-      _notify();
+      seasons = await repository.seasons(_drama);
     } catch (_) {}
+    // 站源模块的 seasons 接口失效（如红果 album_series_ids 停止返回多季）时，
+    // 退回 App 层按剧名搜索同名各季，避免选集面板的「季」标签消失。
+    if (seasons.length < 2 && hongguoSeriesInfo(_drama) != null) {
+      final found = await _searchSeriesSeasons(generation);
+      if (found.length > seasons.length) seasons = found;
+    }
+    if (!_current(generation)) return;
+    _seasons = seasons;
+    _notify();
+  }
+
+  Future<List<DramaSeason>> _searchSeriesSeasons(int generation) async {
+    final info = hongguoSeriesInfo(_drama);
+    if (info == null) return const [];
+    try {
+      final page = await repository.catalog(
+        _drama.source,
+        query: info.baseTitle,
+        page: 1,
+      );
+      if (!_current(generation)) return const [];
+      final entries = hongguoSeriesEntries(_drama, page.items);
+      return [
+        for (final entry in entries)
+          DramaSeason(number: entry.season, drama: entry.drama),
+      ];
+    } catch (_) {
+      return const [];
+    }
   }
 
   Future<void> selectSeason(DramaSeason season) async {
