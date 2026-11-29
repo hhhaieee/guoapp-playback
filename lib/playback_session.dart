@@ -14,6 +14,7 @@ import 'follow_state.dart';
 import 'local_store.dart';
 import 'media_controls.dart';
 import 'models.dart';
+import 'picture_in_picture.dart';
 import 'playback_loader.dart';
 import 'playback_preferences.dart';
 import 'playback_preloader.dart';
@@ -119,7 +120,24 @@ class PlaybackSession extends ChangeNotifier {
       // 停滞检测必然误判，触发换线路重建 player，用户表现为「画中画播几秒后
       // 卡住/返回全屏变暂停」。画中画期间跳过停滞检测，交由原生层与 PiP
       // 自己的进度管理。
-      if (_pipActive) return;
+      //
+      // 注意：_pipActive 只由横屏页 PlaybackPage 设置，竖屏页 PortraitPlayerPage
+      // 从不调用 setPipActive，单看它会漏掉竖屏视频。故同时读全局 PiP 单例的
+      // systemWindowActive——只要系统小窗真在显示就跳过，与具体页面无关。
+      final pipShown =
+          _pipActive ||
+          (Platform.isIOS && PictureInPicture.instance.systemWindowActive);
+      if (pipShown) {
+        _pipShownLast = true;
+        return;
+      }
+      // PiP 刚退出：停滞计时还停留在进入 PiP 前，Dart position 需一小段时间
+      // 才恢复推送。先重置计时，避免返回瞬间用旧时间误判「停滞」而换线路。
+      if (_pipShownLast) {
+        _pipShownLast = false;
+        _health.reset();
+        return;
+      }
       if (_health.stalled(
         position: player.state.position,
         playing: player.state.playing && _playIntent,
@@ -278,6 +296,8 @@ class PlaybackSession extends ChangeNotifier {
   // 画中画自身的「上一集/下一集」命令仍必须发布，否则选集面板切季、
   // 切集指令到不了 Dart。由播放器页面在画中画状态变化时更新。
   bool _pipActive = false;
+  // 上一秒的系统画中画显示状态，用于检测 PiP 退出边沿、重置停滞计时。
+  bool _pipShownLast = false;
   // 画中画返回全屏恢复保护（见 beginPipRestore / setForeground）：
   // restore 事件后 App 从后台回前台，lifecycle 滞后，各播放器页面会用
   // stale lifecycle 调 setForeground(false) 把刚恢复的播放又暂停。

@@ -2,7 +2,10 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
-## 2.0.71+183
+## 2.0.72+184
+- 修复竖屏画中画播几秒后定格/返回变暂停：上一版仅用 _pipActive 跳过停滞检测，但该标志只由横屏 PlaybackPage 设置，竖屏 PortraitPlayerPage 从不设置，导致竖屏视频仍在画中画后台被 Dart position 停滞检测误判(position_stalled_20s)并换线路重建播放器。本版停滞检测直接读全局 PictureInPicture.systemWindowActive(与页面无关)，并在 PiP 退出边沿重置停滞计时，覆盖横屏与竖屏。
+
+
 - 修复画中画播放几秒后卡住/返回全屏变暂停：画中画后台播放时视频帧不送往 Flutter，Dart 侧 player.state.position 停滞，20 秒后被停滞检测(position_stalled_20s)误判并自动换线路重建播放器。画中画活跃期间跳过基于 Dart position 的停滞检测。
 
 
