@@ -2,7 +2,10 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
-## 2.0.70+182
+## 2.0.71+183
+- 修复画中画播放几秒后卡住/返回全屏变暂停：画中画后台播放时视频帧不送往 Flutter，Dart 侧 player.state.position 停滞，20 秒后被停滞检测(position_stalled_20s)误判并自动换线路重建播放器。画中画活跃期间跳过基于 Dart position 的停滞检测。
+
+
 
 - 【竞态根因】修复画中画/控制中心返回后「在播变暂停」。togglePlayback 一直用异步的 player.state.playing 翻转意图（_playIntent = !player.state.playing），再调 playOrPause 二次翻转。画中画/控制中心会在同一毫秒连发 pause→seek→play，mpv 的 playing 异步滞后，每次翻转都读到旧值 → _playIntent 被错误翻成 false（暂停意图）。2.0.69 的返回守护只在 _playIntent==true 时拉回播放，意图被翻错后守护不干预，播放器停在暂停，控制中心显示「未在播放」。本版改为翻转同步的意图真相源 _playIntent（= !_playIntent），并按它幂等 play/pause，连发多少次都不乱。
 

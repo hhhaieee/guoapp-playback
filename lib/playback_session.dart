@@ -114,6 +114,12 @@ class PlaybackSession extends ChangeNotifier {
     );
     _healthTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_closed || !_acceptErrors || _loading || _error != null) return;
+      // 画中画活跃期间，视频帧不送往 Flutter，Dart 侧 player.state.position
+      // 会停滞（真实进度在原生层按 host 时钟插值）。此时基于 Dart position 的
+      // 停滞检测必然误判，触发换线路重建 player，用户表现为「画中画播几秒后
+      // 卡住/返回全屏变暂停」。画中画期间跳过停滞检测，交由原生层与 PiP
+      // 自己的进度管理。
+      if (_pipActive) return;
       if (_health.stalled(
         position: player.state.position,
         playing: player.state.playing && _playIntent,
