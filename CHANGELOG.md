@@ -2,6 +2,11 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.0.67+179
+
+- 修复画中画返回全屏后播放/暂停状态不同步（在播返回变暂停、暂停返回变播放）。诊断日志证实：点返回时系统先发 restore，_pipRestored 已按小窗状态恢复播放；但随后 PiP stop 触发的 _pipChanged 用当时滞后的 lifecycle（App 还没从后台回前台、PiP 又已退出）判定为不可见，setForeground(false) 把刚恢复的播放又暂停；同时系统补发的 setPlaying 转发会把暂停翻成播放。本版在返回后开启 2 秒恢复窗口：期间禁止用 lifecycle 覆盖播放状态、屏蔽系统补发的 play/pause 转发，让播放状态只由小窗最后状态决定。
+- 快进按钮灰色问题已于 2.0.66 修复（timeRange 改用 host 时钟基准）。
+
 ## 2.0.66+178
 
 - 【真正根因】修复 iOS 画中画「快进按钮灰色、只有后退生效」。诊断日志证实快进 skipByInterval 从未触发（按钮是灰的、点不了），此前四版改 Dart 播放状态全部无效。根因在原生：sample 带 DisplayImmediately 使 layer 的 timebase 走 host 时钟（开机秒数），而 timeRange 却返回媒体时间轴 [0, 时长]；Apple 要求 timeRange 必须包含 timebase 当前时间，当前时间远在 range 末尾之外 → 系统判定「已到片尾」把快进置灰，后退因方向相反仍可用。本版按 Apple 文档与同类案例，改用 host 时钟为 timeRange 基准并在末端预留 20 秒余量，快进按钮恢复可用。
