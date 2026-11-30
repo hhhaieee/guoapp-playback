@@ -450,7 +450,12 @@ class PlaybackSession extends ChangeNotifier {
 
   bool get _backgroundPlayback => store.playbackPreferences.backgroundPlayback;
 
-  bool get _videoHidden => Platform.isIOS && !_visible && _backgroundPlayback;
+  // 画中画返回恢复期：即使 App 还滞后在后台、_visible=false，也必须保持 mpv
+  // 视频输出(vid=auto)开启。否则 PiP 退出瞬间 vid 被设 no → 时间轴/字幕继续
+  // 走但没有任何视频帧 → Flutter 画面和画中画画面同时卡住。
+  bool _pipRestoringVideo = false;
+  bool get _videoHidden =>
+      Platform.isIOS && !_visible && _backgroundPlayback && !_pipRestoringVideo;
 
   void _syncMedia() {
     if (_closed) return;
@@ -1629,7 +1634,9 @@ class PlaybackSession extends ChangeNotifier {
         _pipRestorePending = false;
         _pipRestoreGuardUntil = null;
         DiaryService.add('[Play] PiP恢复保护：回前台按小窗状态 playing=$_pipRestorePlaying');
-        // App 真正回前台：按小窗最后状态再对齐一次（幂等）。
+        // App 真正回前台：再强制恢复一次视频输出，确保边沿异常时 vid 也一定是
+        // auto（画面不卡）。然后按小窗最后状态对齐播放/暂停（幂等）。
+        _restoreVideoOutput();
         if (_pipRestorePlaying) {
           resumeFromPictureInPicture();
         } else {
@@ -1696,27 +1703,51 @@ class PlaybackSession extends ChangeNotifier {
     _syncDanmaku();
   }
 
+  /// 强制恢复 mpv 视频输出(vid=auto)。画中画返回时 App 可能滞后在后台，
+  /// _videoHidden 会把 vid 设成 no；若只靠 _setVisible 的边沿恢复，边沿一旦
+  /// 被 PiP restore 保护吞掉，vid 就永久停在 no，表现为「播放/字幕正常但
+  /// 视频画面卡住，切回画中画也卡住」。这里主动、无条件写回，不依赖边沿。
+  void _restoreVideoOutput() {
+    if (!Platform.isIOS) return;
+    _pipRestoringVideo = true;
+    final platform = player.platform;
+    if (platform is NativePlayer) {
+      DiaryService.add('[Play] 画中画返回：强制恢复 vid=auto');
+      unawaited(
+        platform.setProperty('vid', 'auto').catchError((Object _) {}),
+      );
+    }
+  }
+
   /// 画中画点「返回全屏」时开启恢复保护。restore 事件后 App 从后台回前台，
   /// lifecycle 滞后在 hidden/inactive，而 PiP 已退出，各播放器页面各自的
   /// didChangeAppLifecycleState 会据此调 setForeground(false)，把 [_pipRestored]
   /// 刚按小窗状态恢复好的播放又暂停。保护直到 App 真正 setForeground(true)
-  /// 才解除，用事件边沿而非短时间窗，覆盖所有播放器页面。5 秒超时兜底。
+  /// 才解除，用事件边沿而非短时间窗，覆盖所有播放器页面。6 秒超时兜底。
   void beginPipRestore(bool playing) {
     _pipRestorePending = true;
     _pipRestorePlaying = playing;
     _pipRestoreGuardUntil = DateTime.now().add(const Duration(seconds: 6));
+    // 立刻恢复视频输出：不等 _setVisible 边沿（它可能被恢复保护吞掉）。
+    _restoreVideoOutput();
     _pipRestoreGuardTimer?.cancel();
-    if (!playing) return; // 小窗本就暂停：不需要对抗「被暂停」。
     // 守护期每 1 秒检查一次：用户明确要播（_playIntent）且 App 在前台
     // （_foreground）却被暂停，就用幂等 resume 拉回。用户主动暂停会把
     // _playIntent 置 false，守护不会干扰；App 真切后台 _foreground=false，
     // 守护也不干扰。只拦「刚返回后 5~6 秒的滞后误暂停」。
+    void finishGuard() {
+      _pipRestoreGuardTimer?.cancel();
+      _pipRestoreGuardTimer = null;
+      // 守护结束（回前台/超时）：此刻 _videoHidden 已随 _visible 恢复而失效，
+      // 清除强制标志，让 vid 重新由 _videoHidden 正常管理。
+      _pipRestoringVideo = false;
+    }
+
     _pipRestoreGuardTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       final expired = _pipRestoreGuardUntil == null ||
           DateTime.now().isAfter(_pipRestoreGuardUntil!);
       if (expired || _closed || !_foreground) {
-        _pipRestoreGuardTimer?.cancel();
-        _pipRestoreGuardTimer = null;
+        finishGuard();
         return;
       }
       // 仍以 _playIntent 为准（用户主动暂停会置 false，守护不干扰）。
@@ -1728,6 +1759,8 @@ class PlaybackSession extends ChangeNotifier {
         DiaryService.add('[Play] 画中画返回守护：检测到被动暂停，重新续播');
         _resume();
       }
+      // App 已回前台且画面恢复：可以结束守护并交还 vid 管理权。
+      if (_visible && player.state.playing) finishGuard();
     });
   }
 
