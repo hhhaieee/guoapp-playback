@@ -92,7 +92,8 @@ class _PlaybackPageState extends State<PlaybackPage> {
       '[Diag/D] ★PlaybackPage.dispose lifecycle=${WidgetsBinding.instance.lifecycleState?.name ?? '?'} '
       'pipShown=${_pip.shown} pipActive=${_pip.active} pipLeaving=${_pip.leaving} '
       'pipRestoring=$_pipRestoring playing=${_session.player.state.playing} '
-      'ready=${_session.ready} pos=${_session.player.state.position}',
+      'ready=${_session.ready} pos=${_session.player.state.position}\n'
+      '${StackTrace.current}',
     );
     unawaited(VolumeKeysHud.instance.setPlayerMode(false, hudEnabled: true));
     _session.removeListener(_changed);
@@ -151,10 +152,31 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _pipPosition = player.stream.position.listen((_) => _syncPipPosition());
   }
 
+  // 诊断：每 2 秒读一次 mpv 的 vid / current-vo，确认「字幕在动但画面卡住」
+  // 是不是 vid 被设成 no（关视频输出）导致。
+  DateTime? _vidDiagAt;
+
   /// 仅把播放状态与真实位置同步给系统画中画（iOS 真 PiP 时间轴驱动）。
   void _syncPipPosition() {
     if (!mounted) return;
     final session = _session;
+    final diagNow = DateTime.now();
+    if (_vidDiagAt == null ||
+        diagNow.difference(_vidDiagAt!).inSeconds >= 2) {
+      _vidDiagAt = diagNow;
+      final platform = session.player.platform;
+      if (platform is NativePlayer) {
+        unawaited(() async {
+          try {
+            final vid = await platform.getProperty('vid');
+            final vo = await platform.getProperty('current-vo');
+            DiaryService.add(
+              '[Diag/S] mpv状态 vid=$vid vo=$vo playing=${session.player.state.playing} pipActive=${_pip.active}',
+            );
+          } catch (_) {}
+        }());
+      }
+    }
     final iosVideo =
         Platform.isIOS &&
         !session.audio &&
