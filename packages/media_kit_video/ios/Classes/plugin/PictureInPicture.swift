@@ -31,6 +31,12 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
   // 画中画「返回全屏」期间忽略系统默认的 setPlaying 回调，避免覆盖用户在
   // 小窗里已选择的播放/暂停状态。
   private var restoring = false
+  // 用户主动点「返回全屏」后，本次播放会话内抑制自动画中画重进。
+  // 日志铁证：返回后 canStartPictureInPictureAutomaticallyFromInline 仍为
+  // true，系统会在视频视图重建时反复自动重进（同一会话 DidStart 三次），
+  // 每次 flush layer + 重置时间轴，最终把视频输出搞死（画面卡住、handle=nil）。
+  // 换集（handle 变化）视为新会话，重新允许自动画中画；手动画中画按钮不受影响。
+  private var autoEnterSuppressed = false
 
   // === 诊断版埋点：Swift 事件经 channel 回写 App 日记，便于真机定位 ===
   private var lastDiag = ""
@@ -77,6 +83,8 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
       layer.flushAndRemoveImage()
       controller.invalidatePlaybackState()
       publishAvailability()
+      // 换集/新片源：视为新的观看会话，重新允许自动画中画。
+      autoEnterSuppressed = false
       diag("[PiP/SW] 新片源 handle=\(handle.map(String.init) ?? "nil") 起点=\(mediaPosition) 时长=\(duration)")
     }
     if duration.isFinite && duration > 0 && abs(duration - mediaDuration) > 0.5 {
@@ -103,7 +111,9 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
       }
       return
     }
-    controller.canStartPictureInPictureAutomaticallyFromInline = autoEnter
+    // 用户主动点「返回全屏」后抑制自动重进，避免返回→视图重建→又自动弹回
+    // 小窗的死循环（曾在一会话内重进三次，最终拖垮视频输出致画面卡住）。
+    controller.canStartPictureInPictureAutomaticallyFromInline = autoEnter && !autoEnterSuppressed
     // PiP 激活期间，小窗里的播放/暂停是权威状态（由 setPlaying 回调更新）。
     // Dart 回传的 playing 来自 player.pause()/play() 的异步结果，用户在小窗
     // 点暂停后它仍可能是旧值 true；若此时覆盖 self.playing，返回全屏就会把
@@ -289,6 +299,11 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
     let restore = selectedHandle != nil
     diag("[PiP/SW] 点返回 fullscreen 触发 restore=\(restore) 小窗playing=\(playing)")
     if restore {
+      // 用户主动点「返回全屏」= 明确要看全屏。立即关掉自动重进，
+      // 否则返回后视频视图重建会立刻又把小窗弹回来，反复几次拖垮视频输出。
+      autoEnterSuppressed = true
+      controller.canStartPictureInPictureAutomaticallyFromInline = false
+      diag("[PiP/SW] 用户点返回→抑制自动重进(autoEnterSuppressed=true)")
       // 画中画点「返回」：进入恢复期并带上小窗里的播放状态，交由 Dart 决定
       // 「继续播放」还是「保持暂停」，避免系统默认恢复播放覆盖用户意图。
       restoring = true
