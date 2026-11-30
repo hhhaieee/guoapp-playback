@@ -67,7 +67,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
   void initState() {
     super.initState();
     DiaryService.add(
-      '[Diag/D] ★PlaybackPage.initState pos=${widget.handle.session.player.state.position} lifecycle=${WidgetsBinding.instance.lifecycleState.name}',
+      '[Diag/D] ★PlaybackPage.initState pos=${widget.handle.session.player.state.position} lifecycle=${WidgetsBinding.instance.lifecycleState?.name ?? '?'}',
     );
     unawaited(
       VolumeKeysHud.instance.setPlayerMode(
@@ -89,7 +89,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
     // 全链路诊断：播放页销毁往往是「画面卡住」的直接原因（clear → 原生 handle=nil）。
     // 记录销毁时刻的 PiP 状态与播放器状态，判断是正常退出还是画中画返回误触发。
     DiaryService.add(
-      '[Diag/D] ★PlaybackPage.dispose lifecycle=${WidgetsBinding.instance.lifecycleState.name} '
+      '[Diag/D] ★PlaybackPage.dispose lifecycle=${WidgetsBinding.instance.lifecycleState?.name ?? '?'} '
       'pipShown=${_pip.shown} pipActive=${_pip.active} pipLeaving=${_pip.leaving} '
       'pipRestoring=$_pipRestoring playing=${_session.player.state.playing} '
       'ready=${_session.ready} pos=${_session.player.state.position}',
@@ -205,7 +205,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
     if (!mounted) return;
     final shown = _pip.shown;
     DiaryService.add(
-      '[Diag/D] _pipChanged shown=$shown active=${_pip.active} leaving=${_pip.leaving} lifecycle=${WidgetsBinding.instance.lifecycleState.name} mounted=$mounted',
+      '[Diag/D] _pipChanged shown=$shown active=${_pip.active} leaving=${_pip.leaving} lifecycle=${WidgetsBinding.instance.lifecycleState?.name ?? '?'} mounted=$mounted',
     );
     if (shown && !_shown) _closeRoutesAbove();
     if (!shown && _shown) _pageScope.requestFocus();
