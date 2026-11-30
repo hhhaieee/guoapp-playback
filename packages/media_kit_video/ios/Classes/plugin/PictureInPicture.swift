@@ -69,6 +69,13 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
     self.channel = channel
     super.init()
     layer.videoGravity = .resizeAspect
+    // 接收 TextureVideoToolbox 送帧看门狗的重启信号，写进日记便于验证修复是否生效。
+    NotificationCenter.default.addObserver(
+      forName: Notification.Name("guoapp.pip.watchdog"), object: nil, queue: .main
+    ) { [weak self] note in
+      let gap = (note.userInfo?["gap"] as? Double) ?? 0
+      self?.diag("[Diag/SW] ★送帧看门狗重启握手 gap=\(String(format: "%.1f", gap))s")
+    }
     controller.delegate = self
     // 允许画中画显示快进/快退按钮（skipByInterval），否则系统不展示跳转控件。
     controller.requiresLinearPlayback = false
