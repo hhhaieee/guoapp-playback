@@ -24,7 +24,7 @@ final class TextureVideoToolbox: NSObject, FlutterTexture, ResizableTextureProto
   // 后续所有 callback 被 guard 丢弃 → mpv 收不到 render，永远不再吐帧 →
   // 画面定格（播放状态/字幕/时间轴照常）。看门狗检测这种停滞并主动重启握手。
   private var lastCallbackTime: CFTimeInterval = 0
-  private var watchdog: Timer?
+  private var watchdog: DispatchSourceTimer?
   private let watchdogQueue = DispatchQueue(label: "guoapp.frame.watchdog")
 
   init?(handle: OpaquePointer, updateCallback: @escaping () -> Void) {
@@ -67,13 +67,16 @@ final class TextureVideoToolbox: NSObject, FlutterTexture, ResizableTextureProto
   }
 
   // MARK: - 送帧看门狗
+  // 【结构性修复】旧实现用 Timer 挂在 RunLoop.main(.common)：PiP 返回恢复期主线程
+  // 被系统 UI / widget 重建占满时，Timer 回调本身要等主线程空闲 → 看门狗失效，
+  // 与本应救的拉帧链一起卡死（这是 2.0.78 看门狗没触发的真正原因）。改用
+  // DispatchSourceTimer 跑在专属后台队列，完全不依赖主线程，主线程卡死也能踢。
   private func startWatchdog() {
-    watchdog = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-      guard let self else { return }
-      self.watchdogQueue.async { self.checkStalled() }
-    }
-    // 主线程 RunLoop 在视频播放期间持续运行；落到 common mode 才能在滚动/手势时也触发。
-    RunLoop.main.add(watchdog!, forMode: .common)
+    let timer = DispatchSource.makeTimerSource(queue: watchdogQueue)
+    timer.schedule(deadline: .now() + 1.0, repeating: 1.0)
+    timer.setEventHandler { [weak self] in self?.checkStalled() }
+    timer.resume()
+    watchdog = timer
   }
 
   private func checkStalled() {
@@ -82,27 +85,26 @@ final class TextureVideoToolbox: NSObject, FlutterTexture, ResizableTextureProto
     // 从未收到任何帧（首帧尚未到达）不干预，交给正常流程。
     guard lastCallbackTime > 0 else { return }
     // 超过 2 秒没有 mpv 吐帧回调：拉帧链很可能已卡死。
-    guard now - lastCallbackTime > 2.0 else { return }
+    let gap = now - lastCallbackTime
+    guard gap > 2.0 else { return }
     updateLock.lock()
     let wasScheduled = updateScheduled
     updateScheduled = false  // 清掉可能卡死的去抖标志
     updateLock.unlock()
-    // 只有「去抖标志确实卡住」才是拉帧链死锁的可靠信号（正常暂停时该标志为 false）。
-    // 避免视频暂停期间看门狗刷屏诊断日志；暂停时静默踢一次 render 也无副作用。
-    if wasScheduled {
-      NotificationCenter.default.post(
-        name: Notification.Name("guoapp.pip.watchdog"),
-        object: nil,
-        userInfo: ["gap": now - lastCallbackTime]
-      )
-    }
+    // 真正停滞（gap>2s）才上报，避免暂停期刷屏。日志带 scheduled 便于下次
+    // 区分「去抖标志卡死」还是「worker 卡在 main.sync」——两种都在此重启。
+    NotificationCenter.default.post(
+      name: Notification.Name("guoapp.pip.watchdog"),
+      object: nil,
+      userInfo: ["gap": gap, "scheduled": wasScheduled]
+    )
     // 主动踢一次握手链：worker → _updateCallback → render → mpv_render_context_render，
     // 迫使 mpv 吐出下一帧，重启拉帧链。
     updateCallback()
   }
 
   deinit {
-    watchdog?.invalidate()
+    watchdog?.cancel()
     watchdog = nil
     if let context {
       mpv_render_context_set_update_callback(context, nil, nil)

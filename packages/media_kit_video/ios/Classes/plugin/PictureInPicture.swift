@@ -74,7 +74,8 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
       forName: Notification.Name("guoapp.pip.watchdog"), object: nil, queue: .main
     ) { [weak self] note in
       let gap = (note.userInfo?["gap"] as? Double) ?? 0
-      self?.diag("[Diag/SW] ★送帧看门狗重启握手 gap=\(String(format: "%.1f", gap))s")
+      let scheduled = (note.userInfo?["scheduled"] as? Bool) ?? false
+      self?.diag("[Diag/SW] ★送帧看门狗重启握手 gap=\(String(format: "%.1f", gap))s scheduled=\(scheduled)")
     }
     controller.delegate = self
     // 允许画中画显示快进/快退按钮（skipByInterval），否则系统不展示跳转控件。
