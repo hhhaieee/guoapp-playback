@@ -1285,6 +1285,9 @@ class PlaybackSession extends ChangeNotifier {
       _reopen(Duration(milliseconds: (_resumePosition * 1000).round()));
 
   Future<void> _reopen(Duration target) async {
+    DiaryService.add(
+      '[Diag/S] ★_reopen 播放器重建 target=$target pipActive=${PictureInPicture.instance.systemWindowActive} playing=$_playIntent foreground=$_foreground',
+    );
     final position = target.inMilliseconds / 1000;
     final plan = _plan;
     if (plan == null || plan.local || plan.url.isEmpty) {
@@ -1790,12 +1793,17 @@ class PlaybackSession extends ChangeNotifier {
       _dropStandby();
       _preloader.clear();
     }
+    final vidValue = _videoHidden ? 'no' : 'auto';
+    DiaryService.add(
+      '[Diag/S] _setVisible visible=$visible vid=$vidValue videoHidden=$_videoHidden '
+      'pipRestoringVideo=$_pipRestoringVideo backgroundPlayback=$_backgroundPlayback',
+    );
     for (final target in [_player, ?_standby]) {
       final platform = target.platform;
       if (platform is! NativePlayer) continue;
       unawaited(
         platform
-            .setProperty('vid', _videoHidden ? 'no' : 'auto')
+            .setProperty('vid', vidValue)
             .catchError((Object _) {}),
       );
     }

@@ -39,6 +39,8 @@ public class MediaKitVideoPlugin: NSObject, FlutterPlugin {
           ? PictureInPicture(channel: pipChannel) : nil
         if let pip {
           instance.videoOutputManager.onFrame = { [weak instance] handle, texture in
+            // 全链路诊断：每次原生送帧计数（onFrame 由 VideoOutput 每帧回调）。
+            pip.frameHeartbeat()
             guard pip.needsFrame(handle: handle),
                   let frame = texture.copyPixelBuffer()?.takeRetainedValue() else { return }
             pip.enqueue(

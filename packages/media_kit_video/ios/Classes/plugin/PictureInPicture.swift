@@ -48,6 +48,21 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
     channel.invokeMethod("pipDiag", arguments: message)
   }
 
+  // === 全链路诊断：帧心跳。每次原生送帧都计数，每 2 秒汇总一次。===
+  // 用途：区分「画面卡住」是 (a) mpv 帧源停了（心跳停止），还是
+  // (b) 帧还在送但 Flutter 侧 texture/页面出问题（心跳持续）。
+  private var frameBeatCount = 0
+  private var lastFrameBeat: CFTimeInterval = 0
+  func frameHeartbeat() {
+    frameBeatCount += 1
+    let now = CACurrentMediaTime()
+    if now - lastFrameBeat >= 2.0 {
+      lastFrameBeat = now
+      diag("[Diag/SW] 帧心跳 \(frameBeatCount)帧 active=\(controller.isPictureInPictureActive) handle=\(selectedHandle.map(String.init) ?? "nil") restoring=\(restoring)")
+      frameBeatCount = 0
+    }
+  }
+
   var possible: Bool { selectedHandle != nil && hasFrame && controller.isPictureInPicturePossible }
 
   init(channel: FlutterMethodChannel) {
