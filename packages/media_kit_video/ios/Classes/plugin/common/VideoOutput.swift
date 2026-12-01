@@ -160,12 +160,9 @@ public class VideoOutput: NSObject {
       currentSize = size
 
       texture.resize(size)
-      // 结构性修复：worker 线程绝不能同步等待主线程。PiP 退出/恢复期间主线程
-      // 被系统 UI 与 widget 重建占满时，main.sync 会让 worker 永久卡住，整条
-      // mpv 拉帧链停摆（画面定格、position/帧心跳全停但 playing=true，真机铁证）。
-      // 改 async 后 worker 立即返回继续 render，主线程空闲时再通知 Flutter。
-      DispatchQueue.main.async { [weak self] in
+      DispatchQueue.main.sync { [weak self] in
         guard let that = self else { return }
+        // textureUpdateCallback must run on the main thread
         that.textureUpdateCallback(that.textureId, size)
       }
     }
@@ -175,10 +172,9 @@ public class VideoOutput: NSObject {
     }
 
     texture.render(size)
-    // 同上：改为 async，避免 worker ↔ main 互等死锁。texture 是覆盖式 buffer
-    // （只取 latest），通知晚到或合并最多影响一帧，对播放无害。
-    DispatchQueue.main.async { [weak self] in
+    DispatchQueue.main.sync { [weak self] in
       guard let that = self else { return }
+      // Textures must be marked as available from the main thread
       that.onFrame(that.texture)
       that.registry.textureFrameAvailable(that.textureId)
     }
