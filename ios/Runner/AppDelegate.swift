@@ -3,9 +3,12 @@ import UIKit
 import DuanjuCore
 import CFNetwork
 import AVFoundation
+import AVKit
+import CoreMedia
 import MediaPlayer
+import LocalAuthentication
 
-/// 播放器激活 .playback 会话时广播：会话切换会让 outputVolume 跳变，
+/// 播放器/画中画激活 .playback 会话时广播：会话切换会让 outputVolume 跳变，
 /// 这不是用户按音量键。VolumeKeyWatcher 据此开静默窗口吞掉跳变，避免刚进
 /// 视频图标自己弹出；静默从「会话激活时刻」算，而非进页面时刻。
 private let volumeSessionWillActivate = Notification.Name("duanju/volume/sessionWillActivate")
@@ -29,6 +32,14 @@ private func notifyVolumeSessionWillActivate() {
 
   private var screen: UIScreen? { keyWindow?.screen }
 
+  override func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+  ) -> Bool {
+    ZgjEnsureCoreLinked()
+    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
   /// 只在播放器内抑制系统音量 HUD（把 MPVolumeView 挂到屏幕外），
   /// 其余页面放开系统 HUD，由 iOS 自己弹出音量图标。
   private func setSystemHudSuppressed(_ suppressed: Bool) {
@@ -45,14 +56,6 @@ private func notifyVolumeSessionWillActivate() {
     if volumeView.superview == nil { keyWindow?.addSubview(volumeView) }
     let slider = volumeView.subviews.first { $0 is UISlider } as? UISlider
     slider?.value = min(max(value, 0), 1)
-  }
-
-  override func application(
-    _ application: UIApplication,
-    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
-  ) -> Bool {
-    ZgjEnsureCoreLinked()
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
@@ -108,6 +111,24 @@ private func notifyVolumeSessionWillActivate() {
             self.setSystemVolume(Float(value))
           }
           result(nil)
+          return
+        case "biometricSupported":
+          var biometricError: NSError?
+          let biometricContext = LAContext()
+          result(biometricContext.canEvaluatePolicy(.deviceOwnerAuthentication, error: &biometricError))
+          return
+        case "biometricAuthenticate":
+          let reason = (arguments?["reason"] as? String) ?? "验证身份"
+          var biometricError: NSError?
+          let biometricContext = LAContext()
+          guard biometricContext.canEvaluatePolicy(.deviceOwnerAuthentication, error: &biometricError) else {
+            // 无生物识别且无设备密码（模拟器等）：直接放行，避免卡死用户。
+            result(true)
+            return
+          }
+          biometricContext.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, _ in
+            DispatchQueue.main.async { result(success) }
+          }
           return
         default:
           break
@@ -203,6 +224,8 @@ final class MediaControls {
     let commands = MPRemoteCommandCenter.shared()
     if targets.isEmpty {
       let session = AVAudioSession.sharedInstance()
+      // 会话激活会令 outputVolume 跳变（非物理按键）：先广播，让音量监听开静默窗口吞掉。
+      notifyVolumeSessionWillActivate()
       try? session.setCategory(.playback, mode: .moviePlayback)
       try? session.setActive(true)
       bind(commands.playCommand) { [weak self] _ in self?.send("play") }
@@ -248,8 +271,11 @@ final class MediaControls {
     resumeAfterInterruption = false
     let center = MPNowPlayingInfoCenter.default()
     center.nowPlayingInfo = nil
+    try? AVAudioSession.sharedInstance().setActive(false)
   }
 }
+
+// MARK: - 实体音量键提示（仅播放器内自绘，其余页面交给系统 HUD）
 final class VolumeKeyWatcher: NSObject {
   private let channel: FlutterMethodChannel
   private var observation: NSKeyValueObservation?

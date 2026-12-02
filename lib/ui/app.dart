@@ -382,10 +382,9 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       darkTheme: _themes.$2,
       themeMode: AppTheme.mode(store?.themeMode ?? 'system'),
       builder: (context, child) {
-        WidgetsBinding.instance.addPostFrameCallback(
-          (_) => VolumeKeysHud.instance.attach(context),
-        );
-        return AnnotatedRegion<SystemUiOverlayStyle>(
+        return Stack(
+          children: [
+        AnnotatedRegion<SystemUiOverlayStyle>(
         value: AppTheme.systemBars(Theme.of(context).brightness),
         child: Listener(
           behavior: HitTestBehavior.translucent,
@@ -438,7 +437,12 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
             ),
           ),
         ),
-      );
+      ),
+            Positioned.fill(
+              child: VolumeHudOverlay(hud: VolumeKeysHud.instance),
+            ),
+          ],
+        );
       },
       themeAnimationDuration: Motion.long,
       themeAnimationCurve: Motion.standard,
