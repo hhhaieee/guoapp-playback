@@ -210,6 +210,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
       case 'seek':
         // 系统画中画快进/快退按钮：按系统给的秒数相对跳转。
         if (seconds != null) _session.seekBy(seconds.round());
+      case 'restore':
+        // 画中画点「返回全屏」：自动解除播放器应用内锁屏（不是系统锁屏）。
+        _session.setLocked(false);
     }
   }
 

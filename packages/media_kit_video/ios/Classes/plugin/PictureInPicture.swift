@@ -245,6 +245,8 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
       // flush layer + 重置时间轴，最终拖垮视频输出导致画面卡住。
       autoEnterSuppressed = true
       controller.canStartPictureInPictureAutomaticallyFromInline = false
+      // 画中画点「返回全屏」：通知 Dart 解除播放器应用内锁屏（非系统锁屏）。
+      channel.invokeMethod("pictureInPictureAction", arguments: ["action": "restore"])
     }
     completion(restore)
   }
