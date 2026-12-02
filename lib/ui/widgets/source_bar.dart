@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 import '../../core_bridge.dart';
+import '../../models.dart';
 import '../../theme_color.dart';
 import '../app_scope.dart';
 import 'bar_button.dart';
@@ -22,6 +23,11 @@ class SourceBar extends StatelessWidget {
     this.televisionLeading,
     this.leading = const [],
     this.actions = const [],
+    this.sources = const [],
+    this.currentSourceId = '',
+    this.onSelectSource,
+    this.onMoreSources,
+    this.spin,
   });
   final List<Widget> leading;
   final String source;
@@ -33,6 +39,17 @@ class SourceBar extends StatelessWidget {
   final ValueChanged<String>? onForgetSearch;
   final Widget? televisionLeading;
   final List<Widget> actions;
+
+  /// 首页源快捷切换：全部标签横向滑动，可左右滑出更多。
+  final List<SourceSite> sources;
+  final String currentSourceId;
+  final void Function(String id)? onSelectSource;
+  final VoidCallback? onMoreSources;
+
+  /// 分类栏横滑时驱动「更多站源」球体同步旋转。
+  final ValueNotifier<double>? spin;
+
+  static final _idleSpin = ValueNotifier<double>(0);
 
   @override
   Widget build(BuildContext context) {
@@ -50,11 +67,8 @@ class SourceBar extends StatelessWidget {
       onPressed: onOpenSearch,
     );
     return switch (form) {
-      FormFactor.phone || FormFactor.pad => PageHeader(
-        title: source,
-        actions: [...leading, switcher, search, ...actions],
-      ),
-      FormFactor.window => PageHeader(
+      FormFactor.phone => _phoneHomeHeader(context, switcher),
+      FormFactor.pad || FormFactor.window => PageHeader(
         title: source,
         actions: [
           ...leading,
@@ -90,6 +104,184 @@ class SourceBar extends StatelessWidget {
         ),
       ),
     };
+  }
+
+  /// 手机首页：全部源标签横向滑动，可左右滑出更多；切换源后自动滚到选中项。
+  /// 末尾保留圆形「更多」入口打开完整站源面板。搜索入口在右下角悬浮按钮。
+  Widget _phoneHomeHeader(BuildContext context, Widget switcher) {
+    final colors = Theme.of(context).colorScheme;
+    final hasChips = sources.isNotEmpty && onSelectSource != null;
+    if (!hasChips) {
+      return Container(
+        color: colors.surface,
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        child: Row(children: [...leading, ...actions]),
+      );
+    }
+    return Container(
+      color: colors.surface,
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+      child: SizedBox(
+        height: 34,
+        child: Row(
+          children: [
+            Expanded(
+              child: Stack(
+                children: [
+                  _SourceChips(
+                    sources: sources,
+                    currentSourceId: currentSourceId,
+                    onSelectSource: onSelectSource!,
+                    spin: spin,
+                  ),
+                  Positioned(
+                    right: 0,
+                    top: 0,
+                    bottom: 0,
+                    width: 10,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [
+                              colors.surface.withValues(alpha: 0),
+                              colors.surface.withValues(alpha: 0),
+                              colors.surface,
+                            ],
+                            stops: const [0, 0.55, 1],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            ValueListenableBuilder<double>(
+              valueListenable: spin ?? _idleSpin,
+              builder: (context, value, _) => Transform.rotate(
+                angle: value / 40,
+                child: SizedBox(
+                  width: 34,
+                  height: 34,
+                  child: Tooltip(
+                    message: tr('更多站源'),
+                    child: ClipOval(
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          onTap: onMoreSources ?? () => onSwitchSource(context),
+                          child: Image.asset(
+                            _ballAsset(context),
+                            width: 34,
+                            height: 34,
+                            fit: BoxFit.cover,
+                            filterQuality: FilterQuality.high,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            ...leading,
+            ...actions,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 首页源标签：全部横向滑动，末尾附「更多」入口；切换源后把选中项滚到可见。
+class _SourceChips extends StatefulWidget {
+  const _SourceChips({
+    required this.sources,
+    required this.currentSourceId,
+    required this.onSelectSource,
+    this.spin,
+  });
+  final List<SourceSite> sources;
+  final String currentSourceId;
+  final ValueChanged<String> onSelectSource;
+  final ValueNotifier<double>? spin;
+
+  @override
+  State<_SourceChips> createState() => _SourceChipsState();
+}
+
+class _SourceChipsState extends State<_SourceChips> {
+  final _controller = ScrollController();
+  final _keys = <String, GlobalKey>{};
+
+  GlobalKey _keyFor(String id) => _keys.putIfAbsent(id, () => GlobalKey());
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_spun);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _ensureVisible());
+  }
+
+  void _spun() => widget.spin?.value = _controller.offset;
+
+  @override
+  void didUpdateWidget(covariant _SourceChips oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.currentSourceId != widget.currentSourceId) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _ensureVisible());
+    }
+  }
+
+  void _ensureVisible() {
+    if (!mounted) return;
+    final target = _keyFor(widget.currentSourceId).currentContext;
+    if (target != null) {
+      Scrollable.ensureVisible(
+        target,
+        alignment: 0.5,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_spun);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView.separated(
+      controller: _controller,
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 2),
+      itemCount: widget.sources.length,
+      separatorBuilder: (_, _) => const SizedBox(width: 8),
+      itemBuilder: (context, index) {
+        final site = widget.sources[index];
+        final selected = site.id == widget.currentSourceId;
+        return Container(
+          key: _keyFor(site.id),
+          child: ChoiceChip(
+            label: Text(
+              site.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            selected: selected,
+            showCheckmark: false,
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            onSelected: (_) => widget.onSelectSource(site.id),
+          ),
+        );
+      },
+    );
   }
 }
 
@@ -248,6 +440,8 @@ class _BallButton extends StatelessWidget {
   }
 }
 
+/// 星气球按主题色号选预生成图片：星星始终保持纯白，只有球体换色。
+/// 跟随系统取色时按主色的色相/饱和度匹配最接近的主题球。
 String _ballAsset(BuildContext context) {
   final repo = AppScope.of(context).repository;
   final store = repo is NativeRepository ? repo.access : null;

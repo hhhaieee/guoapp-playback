@@ -177,7 +177,19 @@ class SearchTabState extends State<SearchTab> {
               onSubmitted: _submit,
             ),
           ),
-          TextButton(onPressed: widget.onCancel, child: const Text('取消')),
+          // 点击清除搜索框内的文字；没有文字时才返回首页。
+          TextButton(
+            onPressed: () {
+              if (_controller.text.isNotEmpty) {
+                _controller.clear();
+                setState(() {});
+                _focus.requestFocus();
+              } else {
+                widget.onCancel?.call();
+              }
+            },
+            child: const Text('取消'),
+          ),
         ],
       ),
     );

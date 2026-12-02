@@ -1203,6 +1203,7 @@ const englishTexts = <String, String>{
   '用左侧键盘输入': 'Type with the keyboard on the left',
   '按「确定」搜索「{0}」': 'Press "OK" to search "{0}"',
   '切换站源': 'Switch source',
+  '更多站源': 'More sources',
   '今天': 'Today',
   '昨天': 'Yesterday',
   '更早': 'Earlier',

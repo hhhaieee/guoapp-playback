@@ -787,6 +787,7 @@ class SettingsSection extends StatelessWidget {
         ),
       ],
     ),
+    _BackupCard(store: store),
   ];
 }
 
