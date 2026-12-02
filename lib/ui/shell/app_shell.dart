@@ -331,14 +331,7 @@ class AppShellState extends State<AppShell> {
   }
 
   Widget _root(AppTab tab) => switch (tab) {
-    AppTab.explore => ExplorePage(
-      key: _explore,
-      store: widget.store,
-      feed: _exploreFeed,
-      onSearch: AppScope.formFactorOf(context) == FormFactor.phone
-          ? _openSearch
-          : null,
-    ),
+    AppTab.explore => ExplorePage(key: _explore, store: widget.store),
     AppTab.search => SearchTab(
       key: _search,
       store: widget.store,

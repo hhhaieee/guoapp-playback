@@ -72,6 +72,7 @@ class DramaSliverGrid extends StatelessWidget {
     this.watchedOf,
     this.autofocus = false,
     this.entered,
+    this.heroScope,
     this.showScore = false,
     this.exploreBlur = false,
   });
@@ -84,6 +85,7 @@ class DramaSliverGrid extends StatelessWidget {
   final bool Function(Drama drama)? watchedOf;
   final bool autofocus;
   final Set<Object>? entered;
+  final String? heroScope;
   final bool showScore;
 
   @override

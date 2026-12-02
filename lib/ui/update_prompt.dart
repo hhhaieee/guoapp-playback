@@ -9,7 +9,6 @@ import '../app_update.dart';
 import '../core_bridge.dart';
 import '../local_store.dart';
 import 'app_scope.dart';
-import 'modules/module_update_prompt.dart';
 import 'widgets/focus_ring.dart';
 
 var _backgroundStarted = false;
@@ -41,9 +40,6 @@ Future<void> runStartupChecks(
 }) async {
   startBackgroundStartupTasks(context, store);
   await _checkAppUpdateAtStartup(context, store);
-  if (checkModules && context.mounted) {
-    await checkModuleUpdatesAtStartup(context, store);
-  }
 }
 
 Future<void> _checkAppUpdateAtStartup(

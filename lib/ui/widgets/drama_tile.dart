@@ -130,6 +130,7 @@ class DramaTile extends StatelessWidget {
     this.onMore,
     this.focusNode,
     this.autofocus = false,
+    this.heroScope,
     this.showScore = false,
     this.exploreBlur = false,
     this.watched = false,
@@ -144,6 +145,7 @@ class DramaTile extends StatelessWidget {
   final VoidCallback? onMore;
   final FocusNode? focusNode;
   final bool autofocus;
+  final String? heroScope;
 
   static TextStyle titleStyle(BuildContext context, {bool watched = false}) =>
       TextStyle(

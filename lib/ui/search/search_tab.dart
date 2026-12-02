@@ -432,7 +432,7 @@ class SearchTabState extends State<SearchTab> {
     final results = _results!;
     if (results.items.isEmpty) {
       if (results.loading) {
-        return const StatusView.loading(
+        return StatusView.loading(
           key: ValueKey('loading'),
           title: '正在搜索',
         );
