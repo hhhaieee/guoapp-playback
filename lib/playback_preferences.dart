@@ -1,7 +1,9 @@
 import 'dart:math' as math;
 import 'dart:ui' show Size;
 
+import 'app_language.dart';
 import 'catalog_sort.dart';
+import 'desktop_player_bindings.dart';
 
 const playbackSpeeds = [.5, .75, 1.0, 1.1, 1.25, 1.5, 2.0, 3.0];
 const boostSpeeds = [1.5, 2.0, 2.5, 3.0, 4.0];
@@ -13,30 +15,21 @@ const danmakuColors = [
   0xFF8CF08C,
 ];
 
-enum TelevisionDecoder { optimized, hardware, software, hardwareSwapUv }
+enum AndroidPlayerEngine { exoplayer, mpv }
+
+enum TelevisionDecoder { optimized, hardware, software, hardwareDirect }
 
 enum DanmakuCoverage {
-  quarter(.25, '1/4屏'),
-  third(.34, '1/3屏'),
-  half(.5, '1/2屏'),
-  most(.75, '3/4屏');
+  quarter(.25, '顶部四分之一'),
+  half(.5, '顶部一半'),
+  full(1, '全部');
 
-  const DanmakuCoverage(this.fraction, this.label);
+  const DanmakuCoverage(this.fraction, this._label);
 
   final double fraction;
-  final String label;
+  final String _label;
+  String get label => tr(_label);
 }
-
-/// 弹幕字号四档（相对默认 16pt 的比例）。字号越大行数越少，由渲染层按行高自动计算。
-const danmakuScaleSteps = [0.8, 1.0, 1.25, 1.5];
-
-/// 弹幕不透明度四档。
-const danmakuOpacitySteps = [0.4, 0.6, 0.8, 1.0];
-
-/// 弹幕滚动速度三档：慢/中/快，分别约 11/8.5/6.5 秒穿过屏幕。
-/// 渲染层 lifetime = danmakuLifetimeMs(8000) / speed。
-const danmakuSpeedSteps = [0.73, 0.94, 1.23];
-const danmakuSpeedLabels = ['慢', '中', '快'];
 
 enum DanmakuMerge {
   off(0, '关闭'),
@@ -44,27 +37,11 @@ enum DanmakuMerge {
   twenty(20, '20 秒'),
   thirty(30, '30 秒');
 
-  const DanmakuMerge(this.seconds, this.label);
+  const DanmakuMerge(this.seconds, this._label);
 
   final int seconds;
-  final String label;
-}
-
-/// 长视频缓存预缓冲容量档位（MB）。0 表示关闭。
-/// 短剧仍按预加载后续 3-4 集处理，与该档位无关。
-enum PrebufferSize {
-  off(0, '关闭'),
-  mb200(200, '200 MB'),
-  mb500(500, '500 MB'),
-  mb750(750, '750 MB'),
-  mb1000(1000, '1000 MB');
-
-  const PrebufferSize(this.megabytes, this.label);
-
-  final int megabytes;
-  final String label;
-
-  int get bytes => megabytes * 1024 * 1024;
+  final String _label;
+  String get label => tr(_label);
 }
 
 enum VideoFit {
@@ -77,9 +54,10 @@ enum VideoFit {
   ratio4x3('4:3'),
   ratio16x9('16:9');
 
-  const VideoFit(this.label);
+  const VideoFit(this._label);
 
-  final String label;
+  final String _label;
+  String get label => tr(_label);
 
   Size size(Size box, Size video, double pixelRatio) {
     final aspect = video.width / video.height;
@@ -126,20 +104,21 @@ class PlaybackPreferences {
     this.danmaku = true,
     this.danmakuScale = 1,
     this.danmakuColor = 0xFFFFFFFF,
-    this.danmakuOpacity = 0.8,
+    this.danmakuOpacity = 1,
     this.danmakuBold = true,
     this.danmakuStroke = 0,
     this.danmakuShadow = 3,
-    this.danmakuCoverage = DanmakuCoverage.third,
-    this.danmakuSpeed = 0.94,
+    this.danmakuCoverage = DanmakuCoverage.half,
+    this.danmakuSpeed = 1,
     this.danmakuMerge = DanmakuMerge.ten,
     this.danmakuWords = const [],
     this.preload = true,
+    this.androidEngine = AndroidPlayerEngine.exoplayer,
     this.televisionDecoder = TelevisionDecoder.optimized,
     this.preopen,
     this.doubleTapSeek = true,
     this.swipeLevels = true,
-    this.swipeEpisodes = true,
+    this.swipeEpisodes = false,
     this.progressLine = true,
     this.showClock = true,
     this.showNetworkSpeed = true,
@@ -150,9 +129,7 @@ class PlaybackPreferences {
     this.autoPictureInPicture = false,
     this.backgroundPlayback = false,
     this.videoFit = VideoFit.auto,
-    this.prebufferSize = PrebufferSize.off,
-    this.volumeKeysHud = true,
-    this.removeAds = true,
+    this.desktopBindings = const DesktopPlayerBindings(),
   });
 
   final double speed;
@@ -171,9 +148,10 @@ class PlaybackPreferences {
   final double boostSpeed;
 
   String get boostLabel =>
-      '${boostSpeed % 1 == 0 ? boostSpeed.toInt() : boostSpeed} 倍速';
+      tr('{0} 倍速', [boostSpeed % 1 == 0 ? boostSpeed.toInt() : boostSpeed]);
   final List<String> danmakuWords;
   final bool preload;
+  final AndroidPlayerEngine androidEngine;
   final TelevisionDecoder televisionDecoder;
   final bool? preopen;
   final bool doubleTapSeek;
@@ -189,9 +167,7 @@ class PlaybackPreferences {
   final bool autoPictureInPicture;
   final bool backgroundPlayback;
   final VideoFit videoFit;
-  final PrebufferSize prebufferSize;
-  final bool volumeKeysHud;
-  final bool removeAds;
+  final DesktopPlayerBindings desktopBindings;
 
   bool preopens({required bool television}) => preopen ?? !television;
 
@@ -212,6 +188,7 @@ class PlaybackPreferences {
     double? boostSpeed,
     List<String>? danmakuWords,
     bool? preload,
+    AndroidPlayerEngine? androidEngine,
     TelevisionDecoder? televisionDecoder,
     bool? preopen,
     bool? doubleTapSeek,
@@ -227,16 +204,8 @@ class PlaybackPreferences {
     bool? autoPictureInPicture,
     bool? backgroundPlayback,
     VideoFit? videoFit,
-    PrebufferSize? prebufferSize,
-    bool? volumeKeysHud,
-    bool? removeAds,
-  }) {
-    // 后台播放与自动画中画互斥：任一调用都保证不会同时为 true。
-    final nextPip = autoPictureInPicture ?? this.autoPictureInPicture;
-    final nextBackground = nextPip
-        ? false
-        : backgroundPlayback ?? this.backgroundPlayback;
-    return PlaybackPreferences(
+    DesktopPlayerBindings? desktopBindings,
+  }) => PlaybackPreferences(
     speed: speed ?? this.speed,
     quality: quality ?? this.quality,
     autoAdvance: autoAdvance ?? this.autoAdvance,
@@ -253,6 +222,7 @@ class PlaybackPreferences {
     boostSpeed: boostSpeed ?? this.boostSpeed,
     danmakuWords: danmakuWords ?? this.danmakuWords,
     preload: preload ?? this.preload,
+    androidEngine: androidEngine ?? this.androidEngine,
     televisionDecoder: televisionDecoder ?? this.televisionDecoder,
     preopen: preopen ?? this.preopen,
     doubleTapSeek: doubleTapSeek ?? this.doubleTapSeek,
@@ -265,14 +235,11 @@ class PlaybackPreferences {
     hideSystemBars: hideSystemBars ?? this.hideSystemBars,
     portraitStyleForWide: portraitStyleForWide ?? this.portraitStyleForWide,
     directPlay: directPlay ?? this.directPlay,
-    autoPictureInPicture: nextPip,
-    backgroundPlayback: nextBackground,
+    autoPictureInPicture: autoPictureInPicture ?? this.autoPictureInPicture,
+    backgroundPlayback: backgroundPlayback ?? this.backgroundPlayback,
     videoFit: videoFit ?? this.videoFit,
-    prebufferSize: prebufferSize ?? this.prebufferSize,
-    volumeKeysHud: volumeKeysHud ?? this.volumeKeysHud,
-    removeAds: removeAds ?? this.removeAds,
-    );
-  }
+    desktopBindings: desktopBindings ?? this.desktopBindings,
+  );
 
   Map<String, dynamic> toJson() => {
     'speed': speed,
@@ -291,6 +258,8 @@ class PlaybackPreferences {
     'boostSpeed': boostSpeed,
     'danmakuWords': danmakuWords,
     'preload': preload,
+    if (androidEngine != AndroidPlayerEngine.exoplayer)
+      'androidEngine': androidEngine.name,
     'televisionDecoder': televisionDecoder.name,
     if (preopen != null) 'preopen': preopen,
     'doubleTapSeek': doubleTapSeek,
@@ -306,9 +275,7 @@ class PlaybackPreferences {
     'autoPictureInPicture': autoPictureInPicture,
     'backgroundPlayback': backgroundPlayback,
     'videoFit': videoFit.name,
-    'prebufferSize': prebufferSize.name,
-    'volumeKeysHud': volumeKeysHud,
-    'removeAds': removeAds,
+    if (!desktopBindings.isDefault) 'desktopBindings': desktopBindings.toJson(),
   };
 
   factory PlaybackPreferences.fromJson(Map<String, dynamic> value) {
@@ -320,14 +287,8 @@ class PlaybackPreferences {
     final preload = value['preload'] as bool? ?? true;
     final danmakuScale = (value['danmakuScale'] as num? ?? 1).toDouble();
     final danmakuColor = value['danmakuColor'] as int? ?? 0xFFFFFFFF;
-    // 后台播放与自动画中画互斥：历史版本两者可能都为 true，归一时保留画中画。
-    final autoPictureInPicture =
-        value['autoPictureInPicture'] as bool? ?? false;
-    final backgroundPlayback = autoPictureInPicture
-        ? false
-        : value['backgroundPlayback'] as bool? ?? false;
     if (!playbackSpeeds.contains(speed) || quality < 0 || quality > 4320) {
-      throw const FormatException('播放偏好无效');
+      throw FormatException(tr('播放偏好无效'));
     }
     return PlaybackPreferences(
       speed: speed,
@@ -339,8 +300,8 @@ class PlaybackPreferences {
       danmakuColor: danmakuColors.contains(danmakuColor)
           ? danmakuColor
           : 0xFFFFFFFF,
-      danmakuOpacity: (value['danmakuOpacity'] as num? ?? 0.8).toDouble().clamp(
-        0.4,
+      danmakuOpacity: (value['danmakuOpacity'] as num? ?? 1).toDouble().clamp(
+        0.1,
         1.0,
       ),
       danmakuBold: value['danmakuBold'] as bool? ?? true,
@@ -354,8 +315,8 @@ class PlaybackPreferences {
       ),
       danmakuCoverage:
           DanmakuCoverage.values.asNameMap()[value['danmakuCoverage']] ??
-          DanmakuCoverage.third,
-      danmakuSpeed: (value['danmakuSpeed'] as num? ?? 0.94).toDouble().clamp(
+          DanmakuCoverage.half,
+      danmakuSpeed: (value['danmakuSpeed'] as num? ?? 1).toDouble().clamp(
         danmakuSpeedMin,
         danmakuSpeedMax,
       ),
@@ -364,13 +325,16 @@ class PlaybackPreferences {
           DanmakuMerge.ten,
       danmakuWords: normalizeDanmakuWords(value['danmakuWords']),
       preload: preload,
+      androidEngine:
+          AndroidPlayerEngine.values.asNameMap()[value['androidEngine']] ??
+          AndroidPlayerEngine.exoplayer,
       televisionDecoder:
           TelevisionDecoder.values.asNameMap()[value['televisionDecoder']] ??
           TelevisionDecoder.optimized,
       preopen: value['preopen'] as bool?,
       doubleTapSeek: value['doubleTapSeek'] as bool? ?? true,
       swipeLevels: value['swipeLevels'] as bool? ?? true,
-      swipeEpisodes: value['swipeEpisodes'] as bool? ?? true,
+      swipeEpisodes: value['swipeEpisodes'] as bool? ?? false,
       progressLine: value['progressLine'] as bool? ?? true,
       showClock: value['showClock'] as bool? ?? true,
       showNetworkSpeed: value['showNetworkSpeed'] as bool? ?? true,
@@ -378,14 +342,10 @@ class PlaybackPreferences {
       hideSystemBars: value['hideSystemBars'] as bool? ?? true,
       portraitStyleForWide: value['portraitStyleForWide'] as bool? ?? false,
       directPlay: value['directPlay'] as bool? ?? false,
-      autoPictureInPicture: autoPictureInPicture,
-      backgroundPlayback: backgroundPlayback,
+      autoPictureInPicture: value['autoPictureInPicture'] as bool? ?? false,
+      backgroundPlayback: value['backgroundPlayback'] as bool? ?? false,
       videoFit: VideoFit.values.asNameMap()[value['videoFit']] ?? VideoFit.auto,
-      prebufferSize:
-          PrebufferSize.values.asNameMap()[value['prebufferSize']] ??
-          PrebufferSize.off,
-      volumeKeysHud: value['volumeKeysHud'] as bool? ?? true,
-      removeAds: value['removeAds'] as bool? ?? true,
+      desktopBindings: DesktopPlayerBindings.fromJson(value['desktopBindings']),
     );
   }
 }

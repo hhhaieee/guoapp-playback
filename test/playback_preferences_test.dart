@@ -12,12 +12,12 @@ void main() {
     expect(preferences.speed, 1.5);
     expect(preferences.quality, 720);
     expect(preferences.danmakuScale, 1);
-    expect(preferences.danmakuOpacity, .8);
+    expect(preferences.danmakuOpacity, 1);
     expect(preferences.danmakuBold, isTrue);
     expect(preferences.danmakuStroke, 0);
     expect(preferences.danmakuShadow, 3);
-    expect(preferences.danmakuCoverage, DanmakuCoverage.third);
-    expect(preferences.danmakuSpeed, .94);
+    expect(preferences.danmakuCoverage, DanmakuCoverage.half);
+    expect(preferences.danmakuSpeed, 1);
     expect(preferences.danmakuMerge, DanmakuMerge.ten);
     expect(preferences.danmakuWords, isEmpty);
   });
@@ -30,7 +30,7 @@ void main() {
       danmakuBold: false,
       danmakuStroke: 2,
       danmakuShadow: 6,
-      danmakuCoverage: DanmakuCoverage.most,
+      danmakuCoverage: DanmakuCoverage.full,
       danmakuSpeed: 1.5,
       danmakuMerge: DanmakuMerge.thirty,
       danmakuWords: ['剧透', '广告'],
@@ -38,7 +38,7 @@ void main() {
     final restored = PlaybackPreferences.fromJson(preferences.toJson());
     expect(restored.toJson(), preferences.toJson());
     expect(restored.danmakuColor, 0xFFFFE066);
-    expect(restored.danmakuCoverage, DanmakuCoverage.most);
+    expect(restored.danmakuCoverage, DanmakuCoverage.full);
     expect(restored.danmakuMerge, DanmakuMerge.thirty);
     expect(restored.danmakuWords, ['剧透', '广告']);
   });
@@ -55,11 +55,11 @@ void main() {
       'danmakuColor': 0xFF123456,
     });
     expect(preferences.danmakuScale, danmakuScaleMax);
-    expect(preferences.danmakuOpacity, .4);
+    expect(preferences.danmakuOpacity, .1);
     expect(preferences.danmakuStroke, danmakuStrokeMin);
     expect(preferences.danmakuShadow, danmakuShadowMax);
     expect(preferences.danmakuSpeed, danmakuSpeedMax);
-    expect(preferences.danmakuCoverage, DanmakuCoverage.third);
+    expect(preferences.danmakuCoverage, DanmakuCoverage.half);
     expect(preferences.danmakuMerge, DanmakuMerge.ten);
     expect(preferences.danmakuColor, 0xFFFFFFFF);
   });
@@ -126,5 +126,23 @@ void main() {
     expect(size(VideoFit.original), const Size(360, 640));
     expect(size(VideoFit.ratio4x3), const Size(360, 480));
     expect(size(VideoFit.ratio16x9), const Size(360, 640));
+  });
+
+  test('android player engine defaults to exoplayer and round trips', () {
+    expect(
+      PlaybackPreferences.fromJson(const {'speed': 1}).androidEngine,
+      AndroidPlayerEngine.exoplayer,
+    );
+    expect(
+      PlaybackPreferences.fromJson(const {
+        'androidEngine': 'unknown',
+      }).androidEngine,
+      AndroidPlayerEngine.exoplayer,
+    );
+    const mpv = PlaybackPreferences(androidEngine: AndroidPlayerEngine.mpv);
+    expect(
+      PlaybackPreferences.fromJson(mpv.toJson()).androidEngine,
+      AndroidPlayerEngine.mpv,
+    );
   });
 }

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../app_device.dart';
+import '../../app_language.dart';
 import '../../playback_session.dart';
 import 'fade_presence.dart';
 import 'player_surface.dart';
@@ -40,8 +41,6 @@ class _SwipeControlsState extends State<SwipeControls> {
   double? _value;
   double _pending = 0;
   double? _episodeOffset;
-  /// 分区垂直手势模式下：true=切集，false=亮度/音量。
-  bool _verticalIsEpisode = false;
 
   PlaybackSession get _session => widget.session;
 
@@ -152,64 +151,9 @@ class _SwipeControlsState extends State<SwipeControls> {
     if (_episodeOffset != null) setState(() => _episodeOffset = null);
   }
 
-  // ---- 分区垂直手势：左边缘调亮度、右边缘调音量、中间上下滑切集 ----
-
-  void _verticalStart(DragStartDetails details) {
-    final x = details.localPosition.dx / math.max(1, context.size!.width);
-    if (x < 0.2) {
-      _verticalIsEpisode = false;
-      unawaited(_levelStartAt(_Level.brightness));
-    } else if (x > 0.8) {
-      _verticalIsEpisode = false;
-      unawaited(_levelStartAt(_Level.volume));
-    } else {
-      _verticalIsEpisode = true;
-      _episodeStart(details);
-    }
-  }
-
-  void _verticalUpdate(DragUpdateDetails details) {
-    if (_verticalIsEpisode) {
-      _episodeUpdate(details);
-    } else {
-      _levelUpdate(details);
-    }
-  }
-
-  void _verticalEnd(DragEndDetails details) {
-    if (_verticalIsEpisode) {
-      _episodeEnd(details);
-    } else {
-      _levelEnd();
-    }
-  }
-
-  void _verticalCancel() {
-    if (_verticalIsEpisode) {
-      _episodeCancel();
-    } else {
-      _levelEnd();
-    }
-  }
-
-  /// 按指定类型开始亮度/音量调节（分区模式用，不再按 x 自行判定）。
-  Future<void> _levelStartAt(_Level level) async {
-    setState(() {
-      _level = level;
-      _value = null;
-      _pending = 0;
-    });
-    final value = await (level == _Level.brightness
-        ? AppDevice.brightness()
-        : AppDevice.volume());
-    if (!mounted || _level != level || _value != null) return;
-    if (value == null) return setState(() => _level = null);
-    _apply(value + _pending);
-  }
-
   String? _episodeLabel() => switch (_episodeStep) {
-    1 => _session.hasNext ? '松手播放下一集' : '已经是最后一集',
-    -1 => _session.hasPrevious ? '松手播放上一集' : '已经是第一集',
+    1 => _session.hasNext ? tr('松手播放下一集') : tr('已经是最后一集'),
+    -1 => _session.hasPrevious ? tr('松手播放上一集') : tr('已经是第一集'),
     _ => null,
   };
 
@@ -220,9 +164,7 @@ class _SwipeControlsState extends State<SwipeControls> {
         (defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS);
     final levels = seek && widget.levels;
-    final episodes = seek && widget.episodes;
-    // levels + episodes 同时开启时按 x 分区：边缘调亮度/音量，中间上下滑切集。
-    final zoned = levels && episodes;
+    final episodes = seek && !levels && widget.episodes;
     final episodeLabel = _episodeLabel();
     final level = _level;
     final value = _value;
@@ -234,30 +176,22 @@ class _SwipeControlsState extends State<SwipeControls> {
           onHorizontalDragUpdate: seek ? _seekUpdate : null,
           onHorizontalDragEnd: seek ? _seekEnd : null,
           onHorizontalDragCancel: seek ? _seekCancel : null,
-          onVerticalDragStart: zoned
-              ? _verticalStart
-              : levels
+          onVerticalDragStart: levels
               ? (details) => unawaited(_levelStart(details))
               : episodes
               ? _episodeStart
               : null,
-          onVerticalDragUpdate: zoned
-              ? _verticalUpdate
-              : levels
+          onVerticalDragUpdate: levels
               ? _levelUpdate
               : episodes
               ? _episodeUpdate
               : null,
-          onVerticalDragEnd: zoned
-              ? _verticalEnd
-              : levels
+          onVerticalDragEnd: levels
               ? (_) => _levelEnd()
               : episodes
               ? _episodeEnd
               : null,
-          onVerticalDragCancel: zoned
-              ? _verticalCancel
-              : levels
+          onVerticalDragCancel: levels
               ? _levelEnd
               : episodes
               ? _episodeCancel

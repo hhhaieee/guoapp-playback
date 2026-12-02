@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../app_language.dart';
 import '../../drama_feed.dart';
 import '../../models.dart';
 import '../app_scope.dart';
@@ -60,14 +61,6 @@ KeyEventResult wrapGridRow(int index, int columns, int count, KeyEvent event) {
   }
 }
 
-Map<String, int> firstIndexById<T>(List<T> items, String Function(T) idOf) {
-  final first = <String, int>{};
-  for (final (index, item) in items.indexed) {
-    first.putIfAbsent(idOf(item), () => index);
-  }
-  return first;
-}
-
 class DramaSliverGrid extends StatelessWidget {
   const DramaSliverGrid({
     super.key,
@@ -76,9 +69,9 @@ class DramaSliverGrid extends StatelessWidget {
     required this.onOpen,
     this.onMore,
     this.rankOf,
+    this.watchedOf,
     this.autofocus = false,
     this.entered,
-    this.heroScope,
     this.showScore = false,
     this.exploreBlur = false,
   });
@@ -88,17 +81,14 @@ class DramaSliverGrid extends StatelessWidget {
   final ValueChanged<Drama> onOpen;
   final ValueChanged<Drama>? onMore;
   final int? Function(Drama drama)? rankOf;
+  final bool Function(Drama drama)? watchedOf;
   final bool autofocus;
   final Set<Object>? entered;
-  final String? heroScope;
   final bool showScore;
 
   @override
   Widget build(BuildContext context) {
     final (columns, _, _) = _gridLayout(context, width);
-    final heroIndex = heroScope == null
-        ? const <String, int>{}
-        : firstIndexById(items, (drama) => drama.id);
     return SliverGrid.builder(
       gridDelegate: dramaGridDelegate(context, width),
       itemCount: items.length,
@@ -113,8 +103,8 @@ class DramaSliverGrid extends StatelessWidget {
           child: DramaTile(
             drama: drama,
             rank: rankOf?.call(drama),
+            watched: watchedOf?.call(drama) ?? false,
             autofocus: autofocus && index == 0,
-            heroScope: heroIndex[drama.id] == index ? heroScope : null,
             showScore: showScore,
             exploreBlur: exploreBlur,
             onTap: () => onOpen(drama),
@@ -258,14 +248,14 @@ class FeedFooter extends StatelessWidget {
                           onPressed: feed.hasMore
                               ? feed.loadMore
                               : () => feed.reload(force: true),
-                          child: const Text('重试'),
+                          child: Text(tr('重试')),
                         ),
                       ),
                     ],
                   )
                 : feed.hasMore
                 ? null
-                : Text('已经到底了', style: caption),
+                : Text(tr('已经到底了'), style: caption),
           ),
         ),
       ),
@@ -312,7 +302,7 @@ class _DramaGridSkeletonState extends State<DramaGridSkeleton>
 
   @override
   Widget build(BuildContext context) => Semantics(
-    label: '正在加载',
+    label: tr('正在加载'),
     child: ExcludeSemantics(
       child: LayoutBuilder(
         builder: (context, constraints) {

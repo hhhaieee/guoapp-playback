@@ -13,7 +13,10 @@ env:
   GOPROXY: https://proxy.golang.org,direct
   GOSUMDB: sum.golang.org
   UPDATE_SERVER_URL: ${{ vars.UPDATE_SERVER_URL }}
+  MODULE_UPDATE_URL: ${{ vars.MODULE_UPDATE_URL }}
+  MODULE_UPDATE_PUBLIC_KEY: ${{ vars.MODULE_UPDATE_PUBLIC_KEY }}
   PACKAGE_NAME: ${{ vars.PACKAGE_NAME }}
+  BUNDLED_MODULES: bundled-modules/hongguo
   PYTHONUTF8: '1'
   PROJECT_URL: ${{ vars.PROJECT_URL }}
   TELEGRAM_GROUP_URL: ${{ vars.TELEGRAM_GROUP_URL }}
@@ -25,10 +28,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - &setup-python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - &setup-go
         uses: actions/setup-go@v5
         with:
@@ -84,31 +83,155 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
+  android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - &checkout-hongguo
+        uses: actions/checkout@v4
+        with:
+          repository: guoapp-modules/hongguo
+          ssh-key: ${{ secrets.HONGGUO_DEPLOY_KEY }}
+          path: bundled-modules/hongguo
+      - &setup-python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - *setup-go
+      - *setup-flutter
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-36"
+          accept-android-sdk-licenses: true
+      - run: sdkmanager 'ndk;28.2.13676358'
+      - name: Configure Android signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "未配置签名 Secrets，拒绝发布 debug 签名的 APK。" >&2
+            exit 1
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+      - run: python scripts/build_android.py
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+      - name: 校验 APK 签名证书
+        shell: bash
+        env:
+          CERT_SHA256: ${{ vars.SIGNING_CERT_SHA256 }}
+          CERT_VARIABLE: SIGNING_CERT_SHA256
+        run: |
+          set -euo pipefail
+          expected=$(printf '%s' "$CERT_SHA256" | tr -d ': ' | tr '[:upper:]' '[:lower:]')
+          if [ -z "$expected" ]; then
+            echo "未设置仓库变量 $CERT_VARIABLE，无法确认发布证书。" >&2
+            exit 1
+          fi
+          apksigner=$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f 2>/dev/null | sort | tail -n1 || true)
+          if [ -z "$apksigner" ]; then
+            sdkmanager 'build-tools;35.0.0' >/dev/null
+            apksigner=$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort | tail -n1)
+          fi
+          echo "apksigner：$apksigner"
+          "$apksigner" --version || true
+          for apk in dist/android/*.apk; do
+            echo "== $(basename "$apk")"
+            if ! output=$("$apksigner" verify --verbose --min-sdk-version 21 --print-certs "$apk" 2>&1); then
+              printf '%s\n' "$output" >&2
+              echo "APK 签名校验失败，已终止。" >&2
+              exit 1
+            fi
+            printf '%s\n' "$output" | sed '/^WARNING: META-INF\/.* not protected by signature\./d'
+            for scheme in "v1 scheme (JAR signing)" "v2 scheme (APK Signature Scheme v2)" "v3 scheme (APK Signature Scheme v3)"; do
+              if ! printf '%s\n' "$output" | grep -F "Verified using ${scheme}: true" >/dev/null; then
+                echo "APK 缺少 ${scheme} 签名，已终止。" >&2
+                exit 1
+              fi
+            done
+            if ! printf '%s' "$output" | tr -d ':' | tr '[:upper:]' '[:lower:]' | grep "$expected" >/dev/null; then
+              echo "签名证书与发布证书不一致，已终止。" >&2
+              exit 1
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/android/*
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - *checkout-hongguo
+      - *setup-go
+      - *setup-python
+      - *setup-flutter
+      - name: Set up MinGW-w64
+        shell: pwsh
+        run: |
+          choco install mingw --no-progress -y
+          $exe = Get-ChildItem -Path 'C:\ProgramData\mingw64', 'C:\ProgramData\chocolatey\lib\mingw' `
+                   -Recurse -Include 'x86_64-w64-mingw32-gcc.exe', 'gcc.exe' -ErrorAction SilentlyContinue |
+                 Select-Object -First 1 -ExpandProperty FullName
+          if (-not $exe) { $exe = (Get-Command x86_64-w64-mingw32-gcc -ErrorAction SilentlyContinue).Source }
+          if (-not $exe) { throw 'MinGW-w64 安装失败，找不到 gcc' }
+          Split-Path $exe | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & $exe --version | Select-Object -First 1
+      - name: Set up Inno Setup
+        shell: pwsh
+        run: choco upgrade innosetup --no-progress -y
+      - run: python scripts/build_windows.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/windows/*
+          if-no-files-found: error
+          retention-days: 14
 
   ios:
     needs: prepare
-    runs-on: macos-latest
-    timeout-minutes: 120
+    runs-on: xcode-27
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - *checkout-hongguo
       - *setup-python
       - *setup-go
       - *setup-flutter
       - name: Check Xcode and CocoaPods
+        id: xcode
         shell: bash
         run: |
           set -euo pipefail
           xcode-select -p
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-path
+          sdk_path="$(xcrun --sdk iphoneos --show-sdk-path)"
+          echo "$sdk_path"
+          echo "sdk=$(basename "$sdk_path")" >> "$GITHUB_OUTPUT"
           xcrun --sdk iphoneos --find clang
           if ! command -v pod >/dev/null 2>&1; then
             brew install cocoapods
           fi
-          brew install meson ninja cmake pkgconf
           pod --version
           go version
           flutter --version
+          brew install meson ninja cmake pkgconf
           flutter precache --ios
       - name: Cache iOS custom libmpv
         uses: actions/cache@v4
@@ -116,7 +239,7 @@ jobs:
           path: |
             native/build/ios/mpv/Mpv
             native/build/ios/mpv/stamp
-          key: ios-mpv-${{ runner.os }}-${{ hashFiles('native/ios_mpv/*', 'pubspec.lock') }}
+          key: ios-mpv-${{ runner.os }}-${{ steps.xcode.outputs.sdk }}-${{ hashFiles('native/ios_mpv/*', 'pubspec.lock') }}
       - name: Build unsigned iOS packages
         run: python scripts/build_ios.py
       - uses: actions/upload-artifact@v4
@@ -126,9 +249,75 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  macos:
+    needs: prepare
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - *checkout-hongguo
+      - *setup-python
+      - *setup-go
+      - *setup-flutter
+      - name: Check Xcode and CocoaPods
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-path
+          if ! command -v pod >/dev/null 2>&1; then
+            brew install cocoapods
+          fi
+          pod --version
+          python -m pip install dmgbuild Pillow
+          go version
+          flutter --version
+          flutter precache --macos
+      - name: Build macOS packages
+        run: python scripts/build_macos.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/macos/*
+          if-no-files-found: error
+          retention-days: 14
+
+  linux:
+    needs: prepare
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - *checkout-hongguo
+      - *setup-python
+      - *setup-go
+      - *setup-flutter
+      - name: Install Linux build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev libstdc++-12-dev \
+            libmpv-dev mpv libepoxy-dev libjson-glib-dev \
+            libx265-dev libvidstab-dev patchelf file
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          echo "APPIMAGETOOL=$RUNNER_TEMP/appimagetool" >> "$GITHUB_ENV"
+          flutter precache --linux
+      - name: Build Linux AppImage
+        run: python scripts/build_linux.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/linux/*
+          if-no-files-found: error
+          retention-days: 14
 
   release:
-    needs: [checks, prepare, ios]
+    needs: [checks, prepare, android, windows, ios, macos, linux]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -163,7 +352,10 @@ jobs:
           - *-windows-x64.zip：便携版，解压后运行 guoapp.exe；设置、记录、海报缓存和默认下载都保存在程序旁的 userdata 目录，升级时把旧版的 userdata 目录复制过来即可
 
           macOS：
-          - *-macos-universal.dmg：适用于 macOS 12 及以上的 Apple 芯片和 Intel 电脑，打开后拖入 Applications；未经公证，首次打开前在终端执行 xattr -dr com.apple.quarantine /Applications/星星夜剧.app
+          - *-macos-universal.dmg：适用于 macOS 12 及以上的 Apple 芯片和 Intel 电脑，打开后拖入 Applications；未经公证，首次打开前在终端执行 xattr -dr com.apple.quarantine /Applications/小果影视.app
+
+          Linux：
+          - *-linux-x86_64.AppImage：适用于 x86_64 Linux 桌面（glibc 2.35 及以上），赋予执行权限（chmod +x）后运行
 
           Android 签名证书 SHA-256：${SIGNING_CERT_SHA256}
           EOF
@@ -178,7 +370,7 @@ jobs:
             { printf '更新内容：\n\n%s\n\n' "$changes"; cat notes.md; } > notes.tmp
             mv notes.tmp notes.md
           fi
-          gh release create "$TAG" release/* --target "$GITHUB_SHA" --title "星星夜剧 ${VERSION}" --notes-file notes.md
+          gh release create "$TAG" release/* --target "$GITHUB_SHA" --title "小果影视 ${VERSION}" --notes-file notes.md
       - name: 推送到 Telegram 频道
         continue-on-error: true
         env:
@@ -194,7 +386,7 @@ jobs:
           fi
           changes="$(cat changes.md)"
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG"
-          text="星星夜剧 ${VERSION} 已发布"
+          text="小果影视 ${VERSION} 已发布"
           if [ -n "$changes" ]; then
             text="$(printf '%s\n\n更新内容：\n\n%s' "$text" "${changes:0:3500}")"
           fi
@@ -202,4 +394,3 @@ jobs:
           curl -fsS "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
             --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
             --data-urlencode "text=${text}" >/dev/null
-

@@ -4,8 +4,9 @@ import 'dart:ui' show Size;
 
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
-import 'package:path_provider/path_provider.dart';
 
+import 'android_exo_player.dart';
+import 'app_language.dart';
 import 'core_bridge.dart';
 import 'danmaku_controller.dart';
 import 'danmaku_style.dart';
@@ -14,27 +15,15 @@ import 'follow_state.dart';
 import 'local_store.dart';
 import 'media_controls.dart';
 import 'models.dart';
-import 'picture_in_picture.dart';
 import 'playback_loader.dart';
 import 'playback_preferences.dart';
 import 'playback_preloader.dart';
 import 'playback_recovery.dart';
 
-const _swapChromaSource = '''
-//!HOOK NATIVE
-//!BIND HOOKED
-//!DESC swap chroma
-vec4 hook() {
-    return HOOKED_tex(HOOKED_pos).xzyw;
-}
-''';
-
-Future<String> _swapChromaShader() async {
-  final directory = await getApplicationSupportDirectory();
-  final file = File('${directory.path}/swap_chroma.glsl');
-  await file.writeAsString(_swapChromaSource);
-  return file.path;
-}
+final _mpvHardwareLog = RegExp(
+  r'hwdec|videotoolbox|hardware decod|software decoding|CVOpenGLESTexture',
+  caseSensitive: false,
+);
 
 Size? videoDisplaySize(VideoParams parameters) {
   final width = (parameters.dw ?? 0) > 0 ? parameters.dw! : parameters.w ?? 0;
@@ -86,6 +75,7 @@ class PlaybackSession extends ChangeNotifier {
     required this.detail,
     required this._player,
     this._standby,
+    this._nativeFallback,
     required int index,
     double position = 0,
     bool autoplay = true,
@@ -108,6 +98,13 @@ class PlaybackSession extends ChangeNotifier {
     store.addListener(_accessChanged);
     store.addListener(_syncDanmakuOptions);
     store.addListener(_syncMedia);
+    if (Platform.isIOS && !kReleaseMode) {
+      for (final target in [_player, ?_standby]) {
+        _mpvLogSubscriptions.add(
+          target.stream.log.listen((log) => _logMpvHardware(target, log)),
+        );
+      }
+    }
     _bind();
     _saveTimer = Timer.periodic(
       const Duration(seconds: 5),
@@ -115,29 +112,6 @@ class PlaybackSession extends ChangeNotifier {
     );
     _healthTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_closed || !_acceptErrors || _loading || _error != null) return;
-      // 画中画活跃期间，视频帧不送往 Flutter，Dart 侧 player.state.position
-      // 会停滞（真实进度在原生层按 host 时钟插值）。此时基于 Dart position 的
-      // 停滞检测必然误判，触发换线路重建 player，用户表现为「画中画播几秒后
-      // 卡住/返回全屏变暂停」。画中画期间跳过停滞检测，交由原生层与 PiP
-      // 自己的进度管理。
-      //
-      // 注意：_pipActive 只由横屏页 PlaybackPage 设置，竖屏页 PortraitPlayerPage
-      // 从不调用 setPipActive，单看它会漏掉竖屏视频。故同时读全局 PiP 单例的
-      // systemWindowActive——只要系统小窗真在显示就跳过，与具体页面无关。
-      final pipShown =
-          _pipActive ||
-          (Platform.isIOS && PictureInPicture.instance.systemWindowActive);
-      if (pipShown) {
-        _pipShownLast = true;
-        return;
-      }
-      // PiP 刚退出：停滞计时还停留在进入 PiP 前，Dart position 需一小段时间
-      // 才恢复推送。先重置计时，避免返回瞬间用旧时间误判「停滞」而换线路。
-      if (_pipShownLast) {
-        _pipShownLast = false;
-        _health.reset();
-        return;
-      }
       if (_health.stalled(
         position: player.state.position,
         playing: player.state.playing && _playIntent,
@@ -164,7 +138,9 @@ class PlaybackSession extends ChangeNotifier {
     if (audioOnly(player.state.tracks)) _audioDetected = true;
     _buffering(player.state.buffering);
     final stream = player.stream;
+    final queue = _queuePlayer;
     _subscriptions.addAll([
+      if (queue != null) queue.onQueueTransition.listen(_handleQueueTransition),
       stream.error.listen(_playerError),
       stream.completed.listen(_completed),
       stream.position.listen((position) {
@@ -214,12 +190,26 @@ class PlaybackSession extends ChangeNotifier {
     _speedResumeDeadline = DateTime.now().add(const Duration(seconds: 15));
   }
 
-  String _videoOutput = '';
+  final _mpvLogSubscriptions = <StreamSubscription<PlayerLog>>[];
   String _videoOutputSession = '';
+
+  void _logMpvHardware(Player target, PlayerLog log) {
+    final message = log.text.trim();
+    if (_closed ||
+        (!_mpvHardwareLog.hasMatch(log.prefix) &&
+            !_mpvHardwareLog.hasMatch(message))) {
+      return;
+    }
+    final role = identical(target, _player) ? 'active' : 'standby';
+    unawaited(
+      repository.recordVideoDiagnostic(
+        'mpv player=$role [${log.prefix}/${log.level}] $message',
+      ),
+    );
+  }
 
   Future<void> _logVideoOutput(VideoParams parameters) async {
     final platform = player.platform;
-    if (parameters.pixelformat == null || platform is! NativePlayer) return;
     if (!player.state.playing ||
         player.state.buffering ||
         player.state.position < const Duration(seconds: 2)) {
@@ -227,24 +217,57 @@ class PlaybackSession extends ChangeNotifier {
     }
     final session = _plan?.session ?? '';
     if (session.isEmpty || session == _videoOutputSession) return;
-    try {
-      final values = [
-        for (final name in [
-          'hwdec-current',
-          'current-vo',
-          'video-codec',
-          'container-fps',
-        ])
-          await platform.getProperty(name),
-      ];
-      if (_closed) return;
+    if (platform is SeamlessQueuePlayer) {
+      final queue = platform as SeamlessQueuePlayer;
       _videoOutputSession = session;
-      final line =
-          '[Video] decoder=${store.playbackPreferences.televisionDecoder.name} hwdec=${values[0]} vo=${values[1]} codec=${values[2]} fps=${values[3]} format=${parameters.pixelformat} hw_format=${parameters.hwPixelformat} size=${parameters.w}x${parameters.h}';
-      if (line == _videoOutput) return;
-      _videoOutput = line;
-      DiaryService.add(line);
-    } catch (_) {}
+      final info = await queue.videoDiagnostics().catchError(
+        (Object _) => null,
+      );
+      if (_closed || _plan?.session != session || player.platform != platform) {
+        return;
+      }
+      if (info != null) {
+        final plan = _plan;
+        await repository.recordVideoDiagnostic(
+          'backend=${info['backend']} software=${info['software']} '
+          'low_memory=${info['lowMemory']} session=$session '
+          'decrypt=${plan?.decryptedUrl.isNotEmpty ?? false} '
+          'local=${plan?.local ?? false} '
+          'video=${info['videoCodec']} audio=${info['audioCodec']} '
+          'fps=${info['fps']} size=${info['width']}x${info['height']} '
+          'dropped=${info['droppedFrames']}',
+        );
+      }
+      return;
+    }
+    if (platform is! NativePlayer) return;
+    _videoOutputSession = session;
+    final decoder = store.playbackPreferences.televisionDecoder.name;
+    final values = <String, String>{};
+    for (final name in [
+      'hwdec',
+      'hwdec-current',
+      'current-vo',
+      'video-codec',
+      'container-fps',
+    ]) {
+      try {
+        final value = await platform.getProperty(name);
+        values[name] = value.isEmpty ? 'unavailable' : value;
+      } catch (error) {
+        values[name] = tr('读取失败({0})', [error.runtimeType]);
+      }
+      if (_closed || _plan?.session != session || player.platform != platform) {
+        return;
+      }
+    }
+    await repository.recordVideoDiagnostic(
+      'decoder=$decoder session=$session hwdec=${values['hwdec-current']} '
+      'hwdec_option=${values['hwdec']} '
+      'vo=${values['current-vo']} codec=${values['video-codec']} '
+      'fps=${values['container-fps']} format=${parameters.pixelformat} '
+      'hw_format=${parameters.hwPixelformat} size=${parameters.w}x${parameters.h}',
+    );
   }
 
   final AppRepository repository;
@@ -252,6 +275,8 @@ class PlaybackSession extends ChangeNotifier {
   DramaDetail detail;
   Player _player;
   Player? _standby;
+  final Player Function()? _nativeFallback;
+  bool _engineFellBack = false;
   late final DanmakuController danmaku;
   late final PlaybackLoader _loader;
   late final PlaybackPreloader _preloader;
@@ -289,12 +314,6 @@ class PlaybackSession extends ChangeNotifier {
   bool _foreground = true;
   bool _visible = true;
   bool _playIntent = true;
-  // 系统画中画激活标志。PiP 期间后台播放被互斥关闭，但控制中心/线控/
-  // 画中画自身的「上一集/下一集」命令仍必须发布，否则选集面板切季、
-  // 切集指令到不了 Dart。由播放器页面在画中画状态变化时更新。
-  bool _pipActive = false;
-  // 上一秒的系统画中画显示状态，用于检测 PiP 退出边沿、重置停滞计时。
-  bool _pipShownLast = false;
   bool _pendingError = false;
   bool _boosting = false;
   bool _boostLocked = false;
@@ -303,7 +322,7 @@ class PlaybackSession extends ChangeNotifier {
   bool _staleAudio = false;
   bool _audioDetected = false;
   bool _stalled = false;
-  String _loadingMessage = '正在准备播放';
+  String _loadingMessage = tr('正在准备播放');
   String? _error;
   String? _saveWarning;
   String? _savedProgressKey;
@@ -313,6 +332,24 @@ class PlaybackSession extends ChangeNotifier {
   int _standbyIndex = -1;
   bool _standbyOpen = false;
   DateTime _standbyAt = DateTime(2000);
+  PlaybackPlan? _queuedPlan;
+  int _queuedIndex = -1;
+  String _queuedTag = '';
+  DateTime _queuedAt = DateTime(2000);
+  int _queueSequence = 0;
+
+  SeamlessQueuePlayer? get _queuePlayer => switch (_player.platform) {
+    final SeamlessQueuePlayer queue => queue,
+    _ => null,
+  };
+
+  bool get _canFallbackEngine =>
+      !_engineFellBack && _nativeFallback != null && _queuePlayer != null;
+
+  String _mediaUrl(Player target, PlaybackPlan plan) =>
+      target.platform is SeamlessQueuePlayer
+      ? plan.decryptedOrRawUrl
+      : plan.url;
   double _openedAt = 0;
   double _speed = 1;
   int _quality = 0;
@@ -359,6 +396,7 @@ class PlaybackSession extends ChangeNotifier {
   List<int> get qualities => _plan?.qualities ?? const [];
   bool get danmakuSupported => SourceSite.byId(detail.drama.source).danmaku;
   bool get danmakuEnabled => _danmakuEnabled;
+  bool get backgroundPlayback => _backgroundPlayback;
   PlaybackPreferences get preferences => _preferences;
   DanmakuStyle get danmakuStyle => DanmakuStyle.of(store.playbackPreferences);
   bool get hasPrevious => _index > 0;
@@ -366,10 +404,12 @@ class PlaybackSession extends ChangeNotifier {
   String get qualityLabel {
     final plan = _plan;
     if (plan != null && plan.local) {
-      return plan.quality > 0 ? '本地 ${plan.quality}P' : '本地';
+      return plan.quality > 0 ? tr('本地 {0}P', [plan.quality]) : tr('本地');
     }
     if (_quality > 0) return '${_quality}P';
-    return plan != null && plan.quality > 0 ? '自动（${plan.quality}P）' : '自动';
+    return plan != null && plan.quality > 0
+        ? tr('自动（{0}P）', [plan.quality])
+        : tr('自动');
   }
 
   double get currentPosition =>
@@ -385,6 +425,7 @@ class PlaybackSession extends ChangeNotifier {
     quality: _quality,
     danmaku: _danmakuEnabled,
     videoFit: _videoFit,
+    autoAdvance: true,
     preload: true,
   );
 
@@ -415,9 +456,11 @@ class PlaybackSession extends ChangeNotifier {
     if (store.profileEpoch != _epoch || store.locked) {
       _preloader.clear();
       _dropStandby();
+      _dropQueuedNext();
       _playIntent = false;
       endBoost();
       unawaited(player.pause());
+      _notify();
     }
     if (store.profileEpoch != _epoch ||
         store.locked ||
@@ -441,23 +484,22 @@ class PlaybackSession extends ChangeNotifier {
 
   bool get _backgroundPlayback => store.playbackPreferences.backgroundPlayback;
 
-  bool get _videoHidden =>
-      Platform.isIOS && !_visible && _backgroundPlayback;
+  bool get _videoHidden => Platform.isIOS && !_visible && _backgroundPlayback;
 
   void _syncMedia() {
     if (_closed) return;
     final controls = MediaControls.instance;
-    // 画中画激活时后台播放被互斥关闭，但仍需保留媒体控制：控制中心/线控/
-    // 画中画自身的上一集/下一集/换季命令必须由本 App 接收，否则切集指令
-    // 到不了 Dart。
-    final keepControls = _pipActive || (_backgroundPlayback && _engaged);
-    if (!keepControls || !_engaged || !_usable || store.locked) {
+    if (!_engaged || !_usable || store.locked) {
       controls.release(this);
       return;
     }
-    if (!_playIntent && !_pipActive && !controls.owns(this)) return;
+    if (!_playIntent && !controls.owns(this)) return;
     final state = player.state;
     final playing = _playIntent && state.playing;
+    if (!_backgroundPlayback) {
+      controls.track(this, playing, _mediaCommand);
+      return;
+    }
     final opened = ready && _openedIndex == _index;
     controls.update(
       this,
@@ -465,8 +507,8 @@ class PlaybackSession extends ChangeNotifier {
         title: detail.drama.title,
         subtitle: episode.title,
         artwork: repository.knownCover(detail.drama) ?? '',
-        active: _pipActive || (_playIntent && _error == null),
-        playing: _pipActive || playing,
+        active: _playIntent && _error == null,
+        playing: playing,
         position: opened ? state.position : Duration.zero,
         duration: opened ? state.duration : Duration.zero,
         rate: state.rate,
@@ -475,14 +517,6 @@ class PlaybackSession extends ChangeNotifier {
       ),
       _mediaCommand,
     );
-  }
-
-  /// 由播放器页面在画中画启动/结束时调用。画中画期间强制保留系统媒体控制，
-  /// 让切集/换季命令能送达（后台播放此时被互斥关闭）。
-  void setPipActive(bool active) {
-    if (_closed || _pipActive == active) return;
-    _pipActive = active;
-    _syncMedia();
   }
 
   void _mediaCommand(MediaCommand command, Duration? position) {
@@ -569,6 +603,21 @@ class PlaybackSession extends ChangeNotifier {
           ahead < 3000) {
         return;
       }
+    } else if (_queuePlayer != null) {
+      if (_sleepAtEpisodeEnd) {
+        _dropQueuedNext();
+        return;
+      }
+      if (_queuedIndex >= 0 &&
+          DateTime.now().difference(_queuedAt) > const Duration(minutes: 8)) {
+        _dropQueuedNext();
+      }
+      if (_queuedIndex >= 0 ||
+          duration <= 0 ||
+          duration - position > 45000 ||
+          ahead < 3000) {
+        return;
+      }
     } else {
       if (!state.playing || state.buffering || !_playIntent) {
         _preloader.pause();
@@ -600,6 +649,10 @@ class PlaybackSession extends ChangeNotifier {
       '[Play] 播放器报错：${_diagnostic(error)} '
       'error_target=${_diagnosticPlaybackTarget(target)} plan_target=$planned',
     );
+    if (_canFallbackEngine) {
+      unawaited(_fallbackEngine('player_error'));
+      return;
+    }
     _queueRecovery('player_error');
   }
 
@@ -613,28 +666,20 @@ class PlaybackSession extends ChangeNotifier {
         ? position <= Duration.zero
         : position < duration - const Duration(seconds: 2)) {
       _queueRecovery('early_completion');
-    } else if (_foreground &&
-        hasNext &&
-        !_sleepAtEpisodeEnd &&
-        store.playbackPreferences.autoAdvance) {
+    } else if (_foreground && hasNext && !_sleepAtEpisodeEnd) {
       unawaited(play(_index + 1));
     } else if (_foreground &&
         !_sleepAtEpisodeEnd &&
-        store.playbackPreferences.autoAdvance &&
         detail.nextSeason != null) {
       unawaited(_playNextSeason());
     } else {
-      final sleeping = _sleepAtEpisodeEnd;
-      if (sleeping) _clearSleep();
+      if (_sleepAtEpisodeEnd) _clearSleep();
       _stop();
-      if (sleeping) _notify();
+      _notify();
     }
   }
 
   void _stop() {
-    DiaryService.add(
-      '[Diag/S] ★_stop() 暂停 pos=${player.state.position} foreground=$_foreground visible=$_visible pip=$_pipActive\n${StackTrace.current}',
-    );
     _playIntent = false;
     endBoost();
     unawaited(player.pause());
@@ -682,7 +727,9 @@ class PlaybackSession extends ChangeNotifier {
       await saveProgress();
       final next = await repository.detail(season.drama);
       if (!_current(ticket) || !_foreground) return false;
-      if (next.episodes.isEmpty) throw AppFailure('${season.label}暂时没有可播放的分集');
+      if (next.episodes.isEmpty) {
+        throw AppFailure(tr('{0}暂时没有可播放的分集', [season.label]));
+      }
       final watch = resume ? store.watched(season.drama.id) : null;
       final index = resumeEpisodeIndex(next.episodes, watch);
       final position =
@@ -726,6 +773,7 @@ class PlaybackSession extends ChangeNotifier {
     _clearSleep();
     if (episodeEnd) {
       _sleepAtEpisodeEnd = true;
+      _dropQueuedNext();
     } else if (minutes > 0) {
       final after = Duration(minutes: minutes);
       _sleepMinutes = minutes;
@@ -772,6 +820,10 @@ class PlaybackSession extends ChangeNotifier {
     danmaku.setPlan(null);
     _errorTimer?.cancel();
     _pendingError = false;
+    if (_canFallbackEngine) {
+      await _fallbackEngine(reason);
+      return;
+    }
     final position = currentPosition;
     final action = current.local
         ? PlaybackRecoveryAction.stop
@@ -802,14 +854,14 @@ class PlaybackSession extends ChangeNotifier {
     _localFailure = current.local;
     _loginRequired = false;
     final symptom = switch (reason) {
-      'position_stalled_20s' => '画面长时间没有进度',
-      'early_completion' => '视频提前结束',
-      'open_exception' => '视频打开失败',
-      _ => '播放器报错',
+      'position_stalled_20s' => tr('画面长时间没有进度'),
+      'early_completion' => tr('视频提前结束'),
+      'open_exception' => tr('视频打开失败'),
+      _ => tr('播放器报错'),
     };
     _error = current.local
-        ? '$symptom，本地视频没能播放。可重试或重新下载，也可以改为在线播放。'
-        : '$symptom，自动恢复未成功。可重试、换一集或选择其他清晰度。';
+        ? tr('{0}，本地视频没能播放。可重试或重新下载，也可以改为在线播放。', [symptom])
+        : tr('{0}，自动恢复未成功。可重试、换一集或选择其他清晰度。', [symptom]);
     _notify();
   }
 
@@ -830,17 +882,41 @@ class PlaybackSession extends ChangeNotifier {
     final decoder = store.playbackPreferences.televisionDecoder;
     final hwdec = switch (decoder) {
       TelevisionDecoder.software => 'no',
-      TelevisionDecoder.hardware || TelevisionDecoder.hardwareSwapUv
-          when Platform.isAndroid =>
-        'mediacodec-copy',
+      TelevisionDecoder.hardwareDirect when Platform.isAndroid => 'mediacodec',
+      TelevisionDecoder.hardware when Platform.isAndroid => 'mediacodec-copy',
       TelevisionDecoder.hardware when Platform.isIOS || Platform.isMacOS =>
         'videotoolbox-copy',
+      TelevisionDecoder.hardware when Platform.isLinux => 'auto-copy',
+      TelevisionDecoder.optimized || TelevisionDecoder.hardwareDirect
+          when Platform.isIOS =>
+        'videotoolbox,videotoolbox-copy',
+      _ when Platform.isIOS => 'videotoolbox-copy',
       _ when Platform.isWindows => 'd3d11va',
       _ when Platform.isAndroid => 'auto-safe',
       _ when Platform.isMacOS => 'auto-safe',
+      _ when Platform.isLinux => 'auto-safe',
       _ => null,
     };
-    if (hwdec != null) await platform.setProperty('hwdec', hwdec);
+    if (hwdec != null) {
+      await platform.setProperty('hwdec', hwdec);
+      if (Platform.isIOS) {
+        String configured;
+        try {
+          configured = await platform.getProperty('hwdec');
+          if (configured.isEmpty) configured = 'unavailable';
+        } catch (error) {
+          configured = tr('读取失败({0})', [error.runtimeType]);
+        }
+        final role = identical(target, _player) ? 'active' : 'standby';
+        unawaited(
+          repository.recordVideoDiagnostic(
+            'configure player=$role session=${plan.session} '
+            'decoder=${decoder.name} hwdec_requested=$hwdec '
+            'hwdec_option=$configured',
+          ),
+        );
+      }
+    }
     if (Platform.isAndroid) {
       await platform.setProperty('hwdec-codecs', 'all');
       await platform.setProperty('vd-lavc-skiploopfilter', 'nonkey');
@@ -848,12 +924,6 @@ class PlaybackSession extends ChangeNotifier {
       await platform.setProperty('vd-lavc-fast', 'yes');
       await platform.setProperty('video-sync', 'audio');
       await platform.setProperty('framedrop', 'vo');
-      await platform.setProperty(
-        'glsl-shaders',
-        decoder == TelevisionDecoder.hardwareSwapUv
-            ? await _swapChromaShader()
-            : '',
-      );
     }
     await platform.setProperty(
       'demuxer-lavf-o',
@@ -892,7 +962,28 @@ class PlaybackSession extends ChangeNotifier {
         !_online) {
       return _swap(index, playWhenReady);
     }
+    if (recovery == null &&
+        position == 0 &&
+        _queuedPlan != null &&
+        _queuedIndex == index &&
+        !_online) {
+      final queue = _queuePlayer;
+      if (queue != null) {
+        final advanced = await queue
+            .advanceNextItem(play: _foreground && playWhenReady)
+            .catchError((Object _) => false);
+        if (advanced) {
+          _commitQueuedTransition(
+            index: index,
+            playWhenReady: playWhenReady,
+            auto: false,
+          );
+          return;
+        }
+      }
+    }
     _dropStandby();
+    _dropQueuedNext();
     final warmed = recovery == null
         ? _preloader.take(
             detail.drama,
@@ -922,9 +1013,9 @@ class PlaybackSession extends ChangeNotifier {
     _localFailure = false;
     _loginRequired = false;
     _loadingMessage = switch (recovery) {
-      PlaybackRecoveryAction.alternative => '正在切换备用线路',
-      PlaybackRecoveryAction.refresh => '正在重新获取播放地址',
-      _ => '正在准备播放',
+      PlaybackRecoveryAction.alternative => tr('正在切换备用线路'),
+      PlaybackRecoveryAction.refresh => tr('正在重新获取播放地址'),
+      _ => tr('正在准备播放'),
     };
     _notify();
     PlaybackPlan? prepared;
@@ -963,7 +1054,7 @@ class PlaybackSession extends ChangeNotifier {
           await _release(plan.session);
           return;
         }
-        if (plan.url.isEmpty) throw AppFailure('站源未返回播放地址，请重试');
+        if (plan.url.isEmpty) throw AppFailure(tr('站源未返回播放地址，请重试'));
         await _configure(player, plan);
         await _limitCache(player, !_engaged);
         await _selectAudio(player, true);
@@ -972,11 +1063,12 @@ class PlaybackSession extends ChangeNotifier {
         _acceptErrors = true;
         await player.open(
           Media(
-            plan.url,
+            _mediaUrl(player, plan),
             httpHeaders: plan.headers,
             start: position > 0
                 ? Duration(milliseconds: (position * 1000).round())
                 : null,
+            extras: {'tag': 'ep:$index:${++_queueSequence}'},
           ),
           play: _foreground && _playIntent,
         );
@@ -994,7 +1086,11 @@ class PlaybackSession extends ChangeNotifier {
       if (_current(ticket)) {
         if (prepared != null && identical(_plan, prepared)) {
           _acceptErrors = true;
-          _queueRecovery('open_exception');
+          if (_canFallbackEngine) {
+            await _fallbackEngine('open_exception');
+          } else {
+            _queueRecovery('open_exception');
+          }
         } else {
           if (prepared != null) await _release(prepared.session);
           if (_current(ticket)) {
@@ -1003,7 +1099,9 @@ class PlaybackSession extends ChangeNotifier {
             _localFailure = error is AppFailure && error.code == 'local_media';
             _loginRequired =
                 error is AppFailure && error.code == 'source_login';
-            _error = error is AppFailure ? error.message : '无法播放这一集，请重试或换一集。';
+            _error = error is AppFailure
+                ? error.message
+                : tr('无法播放这一集，请重试或换一集。');
             _notify();
           }
         }
@@ -1066,13 +1164,45 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void _prime() {
-    final standby = _standby;
     final next = _index + 1;
-    if (_closed ||
-        standby == null ||
-        _standbyIndex >= 0 ||
-        !_preloader.ready ||
-        next >= detail.episodes.length) {
+    if (_closed || !_preloader.ready || next >= detail.episodes.length) {
+      return;
+    }
+    final queue = _queuePlayer;
+    if (queue != null) {
+      if (_queuedIndex >= 0 ||
+          _sleepAtEpisodeEnd ||
+          !ready ||
+          _openedIndex != _index) {
+        return;
+      }
+      final plan = _preloader.take(
+        detail.drama,
+        detail.episodes[next],
+        quality: _quality,
+        online: _online,
+      );
+      if (plan == null) return;
+      final tag = 'ep:$next:${++_queueSequence}';
+      _queuedIndex = next;
+      _queuedPlan = plan;
+      _queuedTag = tag;
+      _queuedAt = DateTime.now();
+      unawaited(
+        queue
+            .setNextItem(
+              _mediaUrl(player, plan),
+              headers: plan.headers,
+              tag: tag,
+            )
+            .catchError((Object _) {
+              if (_queuedTag == tag) _dropQueuedNext();
+            }),
+      );
+      return;
+    }
+    final standby = _standby;
+    if (standby == null || _standbyIndex >= 0) {
       return;
     }
     _standbyIndex = next;
@@ -1088,6 +1218,67 @@ class PlaybackSession extends ChangeNotifier {
     }
     _standbyPlan = plan;
     unawaited(_open(standby, plan));
+  }
+
+  void _handleQueueTransition(({String tag, bool auto}) event) {
+    if (_closed || _queuedPlan == null || event.tag != _queuedTag) return;
+    _commitQueuedTransition(
+      index: _queuedIndex,
+      playWhenReady: _playIntent,
+      auto: event.auto,
+    );
+  }
+
+  void _commitQueuedTransition({
+    required int index,
+    required bool playWhenReady,
+    required bool auto,
+  }) {
+    final plan = _queuedPlan;
+    if (plan == null || _closed) return;
+    final previousPlan = _plan;
+    if (auto) {
+      unawaited(saveProgress());
+    }
+    _queuedPlan = null;
+    _queuedIndex = -1;
+    _queuedTag = '';
+    _preloader.clear();
+    ++_generation;
+    _seekSequence++;
+    _seekWatchdog?.cancel();
+    _pendingError = false;
+    _errorTimer?.cancel();
+    _health.reset();
+    _recovery.reset();
+    _playIntent = playWhenReady;
+    _resumePosition = 0;
+    _openedAt = 0;
+    _index = index;
+    _openedIndex = index;
+    _error = null;
+    _localFailure = false;
+    _loginRequired = false;
+    _loading = false;
+    _plan = plan;
+    _acceptErrors = true;
+    if (previousPlan != null) unawaited(_release(previousPlan.session));
+    danmaku.setPlan(plan);
+    _notify();
+    _syncDanmaku();
+  }
+
+  void _dropQueuedNext() {
+    final plan = _queuedPlan;
+    final hadQueued =
+        _queuedIndex >= 0 || plan != null || _queuedTag.isNotEmpty;
+    _queuedPlan = null;
+    _queuedIndex = -1;
+    _queuedTag = '';
+    if (hadQueued) {
+      unawaited(_queuePlayer?.clearNextItem().catchError((Object _) {}));
+    }
+    if (plan != null) unawaited(_release(plan.session));
   }
 
   Future<void> _open(Player standby, PlaybackPlan plan) async {
@@ -1131,7 +1322,10 @@ class PlaybackSession extends ChangeNotifier {
 
   Future<int?> networkSpeed() async {
     final platform = player.platform;
-    if (_closed || local || platform is! NativePlayer) return null;
+    if (_closed || local) return null;
+    if (platform is! NativePlayer && platform is! SeamlessQueuePlayer) {
+      return null;
+    }
     if (_speedReading || _loading || !_foreground || !player.state.playing) {
       return _networkSpeed;
     }
@@ -1148,8 +1342,16 @@ class PlaybackSession extends ChangeNotifier {
     if (player.state.buffering) return _networkSpeed;
     _speedReading = true;
     try {
-      final value = await platform.getProperty('cache-speed');
-      final speed = double.tryParse(value)?.round();
+      final int? speed;
+      if (platform is SeamlessQueuePlayer) {
+        speed = await (platform as SeamlessQueuePlayer)
+            .networkSpeedBytesPerSecond();
+      } else {
+        final value = await (platform as NativePlayer).getProperty(
+          'cache-speed',
+        );
+        speed = double.tryParse(value)?.round();
+      }
       if (speed != null) _networkSpeed = speed;
       return _networkSpeed;
     } catch (_) {
@@ -1165,6 +1367,61 @@ class PlaybackSession extends ChangeNotifier {
     await platform.setProperty('aid', enabled ? 'auto' : 'no');
   }
 
+  Future<void> _fallbackEngine(String reason) async {
+    final create = _nativeFallback;
+    if (_closed || _engineFellBack || create == null || _queuePlayer == null) {
+      return;
+    }
+    _engineFellBack = true;
+    _acceptErrors = false;
+    _pendingError = false;
+    _errorTimer?.cancel();
+    final position = currentPosition;
+    final plan = _plan;
+    final previous = _player;
+    DiaryService.add('[Play] ExoPlayer 播放失败（$reason），改用 mpv 继续播放');
+    _dropQueuedNext();
+    _dropStandby();
+    final next = create();
+    _player = next;
+    _bind();
+    _notify();
+    try {
+      await next.setVolume(_unmutedVolume);
+      if (plan != null) {
+        await _configure(next, plan);
+        await _limitCache(next, !_engaged);
+        if (!_closed && _playIntent) {
+          await next.open(
+            Media(
+              _mediaUrl(next, plan),
+              httpHeaders: plan.headers,
+              start: position > 0
+                  ? Duration(milliseconds: (position * 1000).round())
+                  : null,
+            ),
+            play: _foreground,
+          );
+          _openedIndex = _index;
+          _health.reset();
+          await _setRate(_rate);
+          danmaku.setPlan(plan);
+          _syncDanmaku();
+        }
+      }
+    } catch (_) {
+      if (!_closed) {
+        _acceptErrors = true;
+        _queueRecovery('engine_fallback');
+      }
+    } finally {
+      unawaited(previous.dispose().catchError((Object _) {}));
+    }
+    if (_closed) return;
+    _acceptErrors = true;
+    _notify();
+  }
+
   void start(int index, {double position = 0}) {
     if (!_usable) return;
     final wasEngaged = _engaged;
@@ -1178,6 +1435,7 @@ class PlaybackSession extends ChangeNotifier {
     _playIntent = true;
     if (!wasEngaged) unawaited(_limitCache(player, false));
     if (ready) unawaited(player.play());
+    _notify();
   }
 
   Future<void> retry() =>
@@ -1205,10 +1463,6 @@ class PlaybackSession extends ChangeNotifier {
   void togglePlayback() {
     if (!_usable || !ready) return;
     endBoost();
-    // 对齐上游：以 mpv 的实际播放态翻转。系统画中画在停止/恢复时会基于
-    // pictureInPictureControllerIsPlaybackPaused(!playing) 回发 toggle，
-    // 此时 player.state.playing 才是与系统小窗一致的真相源。翻 _playIntent
-    // 会在 PiP 返回瞬间与 mpv 实际态不同步，把状态翻反（返回后▶+画面卡住）。
     _playIntent = !player.state.playing;
     _health.reset();
     if (_playIntent) {
@@ -1233,17 +1487,22 @@ class PlaybackSession extends ChangeNotifier {
         unawaited(
           player
               .seek(position)
-              .then((_) => _playIntent ? player.play() : player.pause())
+              .then(
+                (_) => player.state.playing
+                    ? Future<void>.value()
+                    : player.playOrPause(),
+              )
               .catchError((Object _) {}),
         );
       } else {
-        unawaited(_playIntent ? player.play() : player.pause());
+        unawaited(player.playOrPause());
       }
     } else {
-      unawaited(_playIntent ? player.play() : player.pause());
+      unawaited(player.playOrPause());
     }
     if (!_playIntent) unawaited(saveProgress());
     _syncDanmaku();
+    _notify();
   }
 
   int _takePausedSeconds() {
@@ -1274,9 +1533,6 @@ class PlaybackSession extends ChangeNotifier {
       _reopen(Duration(milliseconds: (_resumePosition * 1000).round()));
 
   Future<void> _reopen(Duration target) async {
-    DiaryService.add(
-      '[Diag/S] ★_reopen 播放器重建 target=$target pipActive=${PictureInPicture.instance.systemWindowActive} playing=$_playIntent foreground=$_foreground',
-    );
     final position = target.inMilliseconds / 1000;
     final plan = _plan;
     if (plan == null || plan.local || plan.url.isEmpty) {
@@ -1288,14 +1544,16 @@ class PlaybackSession extends ChangeNotifier {
       _staleAudio = false;
       await player.open(
         Media(
-          plan.url,
+          _mediaUrl(player, plan),
           httpHeaders: plan.headers,
           start: position > 0
               ? Duration(milliseconds: (position * 1000).round())
               : null,
+          extras: {'tag': 'ep:$_index:${++_queueSequence}'},
         ),
         play: _foreground && _playIntent,
       );
+      _dropQueuedNext();
       _openedIndex = _index;
     } catch (_) {
       if (_closed) return;
@@ -1328,7 +1586,6 @@ class PlaybackSession extends ChangeNotifier {
     try {
       await player.seek(target);
       succeeded = true;
-      DiaryService.add('[PiP/D] seekTo 成功 目标=${target.inSeconds}s 落点=${player.state.position.inSeconds}s');
     } catch (error) {
       DiaryService.add('[Play] 跳转失败 目标=${target.inSeconds}s：$error');
     } finally {
@@ -1352,12 +1609,6 @@ class PlaybackSession extends ChangeNotifier {
         if (!_seekWatchStillValid(ticket)) return;
         final position = player.state.position;
         if ((position - target).abs() <= const Duration(seconds: 2)) return;
-        // 位置仍在前进（即使已越过目标）说明 seek 生效、播放器正常在播，
-        // 绝不能重开线路。此前画中画快进后 5 秒，position 已越过 target 却
-        // 因 settled 相近被误判「跳转未生效」触发 _reopen，把画面重置成暂停，
-        // 用户表现为「返回全屏后变暂停」。只要没有「明显落后目标且停滞」
-        // 就不判失败。
-        if (position >= target) return;
         if (position > settled! + const Duration(milliseconds: 800)) return;
         DiaryService.add(
           '[Play] 跳转未生效 目标=${target.inSeconds}s '
@@ -1378,15 +1629,11 @@ class PlaybackSession extends ChangeNotifier {
 
   Duration? seekBy(int seconds) {
     final duration = player.state.duration;
-    DiaryService.add(
-      '[PiP/D] seekBy seconds=$seconds ready=$ready duration=${duration.inSeconds}s 当前pos=${player.state.position.inSeconds}s',
-    );
     if (!ready || duration <= Duration.zero) return null;
     final target = Duration(
       milliseconds: (player.state.position.inMilliseconds + seconds * 1000)
           .clamp(0, duration.inMilliseconds),
     );
-    DiaryService.add('[PiP/D] seekBy →目标=${target.inSeconds}s');
     unawaited(seekTo(target));
     return target;
   }
@@ -1439,9 +1686,6 @@ class PlaybackSession extends ChangeNotifier {
   void setLocked(bool locked) {
     if (_locked == locked) return;
     _locked = locked;
-    // 暂停状态下点播放器「锁屏」按钮 → 联动解除暂停、开始播放。
-    // 这是用户主动触发的联动，与 iOS 系统锁屏 / 切后台的生命周期无关。
-    if (locked && !_playIntent && _usable && ready) _resume();
     _notify();
   }
 
@@ -1493,9 +1737,9 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   Future<void> _savePreferences(PlaybackPreferences preferences) async {
-    if (!_usable) throw StateError('当前用户已变更');
+    if (!_usable) throw StateError(tr('当前用户已变更'));
     await store.setPlaybackPreferences(preferences);
-    if (!_usable) throw StateError('当前用户已变更');
+    if (!_usable) throw StateError(tr('当前用户已变更'));
   }
 
   Future<void> setSpeed(double value) async {
@@ -1558,16 +1802,8 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   Future<void> setDanmakuOpacity(double value) async {
-    final opacity = value.clamp(.4, 1.0);
+    final opacity = value.clamp(.1, 1.0);
     await _savePreferences(_preferences.copyWith(danmakuOpacity: opacity));
-    _notify();
-  }
-
-  /// 自动连播开关。关闭后本集播完即停止，不自动进入下一集。
-  Future<void> setAutoAdvance(bool value) async {
-    await _savePreferences(
-      store.playbackPreferences.copyWith(autoAdvance: value),
-    );
     _notify();
   }
 
@@ -1610,15 +1846,15 @@ class PlaybackSession extends ChangeNotifier {
     _notify();
   }
 
+  Future<void> setBackgroundPlayback(bool value) async {
+    if (value == _backgroundPlayback) return;
+    await _savePreferences(_preferences.copyWith(backgroundPlayback: value));
+    _notify();
+  }
+
   void setForeground(bool visible) {
     if (_closed) return;
-    final wasVisible = _visible;
     _setVisible(visible);
-    // 播放器处于锁屏（画面锁定）状态时离开 App，返回后自动解锁。
-    // 用「不可见 → 可见」的边沿触发，避免前台生命周期抖动（如弹系统面板）
-    // 误解锁。setLocked(false) 只更新锁定态、不会触发播放，故不影响
-    // 「暂停后离开返回仍保持暂停」。
-    if (visible && !wasVisible && _locked) setLocked(false);
     final foreground = visible || _backgroundPlayback;
     if (_foreground == foreground) return;
     DiaryService.add(foreground ? '[Play] 应用回到前台' : '[Play] 应用不可见，暂停播放');
@@ -1626,62 +1862,21 @@ class PlaybackSession extends ChangeNotifier {
     _health.reset();
     _sync();
     if (!foreground) {
-      DiaryService.add('[Diag/S] ★setForeground(false)触发暂停 visible=$visible\n${StackTrace.current}');
       endBoost();
       _playIntent = false;
       _pausedSince = DateTime.now();
       _cancelResumeWatchdog();
       _cancelStandbyIdle();
       _dropStandby();
+      _dropQueuedNext();
       _preloader.clear();
       unawaited(player.pause());
       unawaited(saveProgress());
+      _notify();
     } else {
       _holdNetworkSpeed();
       if (_pendingError) _queueRecovery('foreground_pending_error');
-      // 回到前台不再自动恢复播放：尊重用户离开前的暂停状态。
-      // 「暂停即播」只由用户主动点播放器锁屏按钮（setLocked）触发。
     }
-  }
-
-  /// 显式恢复播放（幂等）。不再用 togglePlayback 的「翻转」语义，
-  /// 避免锁屏解锁恢复时因播放态竞态导致实际被暂停。
-  void _resume() {
-    if (_closed) return;
-    // 先同步立起播放意图，即使此刻 player 尚未 ready（画中画返回全屏瞬间
-    // 极常见：PiP 期间帧不送 Flutter，返回时 player 常在重建/加载中）。
-    _playIntent = true;
-    if (!_usable || !ready) return;
-    endBoost();
-    _health.reset();
-    _cancelStandbyIdle();
-    final paused = _takePausedSeconds();
-    if (paused >= 5) DiaryService.add('[Play] 恢复播放，已暂停 $paused 秒');
-    if (!local && paused >= 5) _armResumeWatchdog();
-    _holdNetworkSpeed();
-    if (player.state.completed) {
-      unawaited(play(_index));
-      return;
-    }
-    // 先激活媒体控制与 AVAudioSession，再开始播放，确保锁屏后能后台继续出声。
-    _syncMedia();
-    unawaited(player.play());
-    _syncDanmaku();
-  }
-
-  /// 画中画返回时「小窗在播」→ 显式恢复播放（幂等，不用翻转语义）。
-  void resumeFromPictureInPicture() => _resume();
-
-  /// 画中画返回时「小窗已暂停」→ 显式保持暂停（幂等）。
-  void pauseFromPictureInPicture() {
-    DiaryService.add('[Diag/S] ★pauseFromPictureInPicture pos=${player.state.position}');
-    if (!_usable || !ready) return;
-    _playIntent = false;
-    _pausedSince = DateTime.now();
-    _cancelResumeWatchdog();
-    _scheduleStandbyIdle();
-    unawaited(player.pause());
-    _syncMedia();
   }
 
   void _setVisible(bool visible) {
@@ -1695,17 +1890,12 @@ class PlaybackSession extends ChangeNotifier {
       _dropStandby();
       _preloader.clear();
     }
-    final vidValue = _videoHidden ? 'no' : 'auto';
-    DiaryService.add(
-      '[Diag/S] _setVisible visible=$visible vid=$vidValue videoHidden=$_videoHidden '
-      'backgroundPlayback=$_backgroundPlayback',
-    );
     for (final target in [_player, ?_standby]) {
       final platform = target.platform;
       if (platform is! NativePlayer) continue;
       unawaited(
         platform
-            .setProperty('vid', vidValue)
+            .setProperty('vid', _videoHidden ? 'no' : 'auto')
             .catchError((Object _) {}),
       );
     }
@@ -1739,7 +1929,7 @@ class PlaybackSession extends ChangeNotifier {
       }
     } catch (_) {
       if (_saveWarning == null) {
-        _saveWarning = '观看进度尚未保存，请检查存储空间后重试。';
+        _saveWarning = tr('观看进度尚未保存，请检查存储空间后重试。');
         _notify();
       }
     }
@@ -1768,12 +1958,17 @@ class PlaybackSession extends ChangeNotifier {
     for (final subscription in _subscriptions) {
       unawaited(subscription.cancel());
     }
+    for (final subscription in _mpvLogSubscriptions) {
+      unawaited(subscription.cancel());
+    }
     danmaku.dispose();
     _preloader.dispose();
     final session = _plan?.session ?? '';
     unawaited(_release(session));
     final standbyPlan = _standbyPlan;
     if (standbyPlan != null) unawaited(_release(standbyPlan.session));
+    final queuedPlan = _queuedPlan;
+    if (queuedPlan != null) unawaited(_release(queuedPlan.session));
     final standby = _standby;
     unawaited(_loader.close().catchError((Object _) {}));
     unawaited(

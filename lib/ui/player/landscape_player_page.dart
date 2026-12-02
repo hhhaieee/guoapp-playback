@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../app_device.dart';
+import '../../app_language.dart';
+import '../../desktop_player_bindings.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../../playback_preferences.dart';
@@ -24,6 +26,7 @@ import 'episode_grid.dart';
 import 'mini_player.dart';
 import 'playback_handle.dart';
 import 'playback_sheets.dart';
+import 'player_home_button.dart';
 import 'player_lock.dart';
 import 'player_status.dart';
 import 'fade_presence.dart';
@@ -31,6 +34,7 @@ import 'player_surface.dart';
 import 'player_video.dart';
 import 'swipe_controls.dart';
 import 'window_fullscreen.dart';
+import 'player_input.dart';
 
 enum _Panel { episodes, settings, speed, quality, fit }
 
@@ -83,7 +87,6 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   _Panel? _panel;
   int _sidePanelMount = 0;
   bool _sidePanelShown = false;
-  int _segment = 0;
   DateTime _now = DateTime.now();
   ({int level, bool charging})? _battery;
 
@@ -159,9 +162,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    _session.setForeground(playerVisible(state));
-  }
+  void didChangeAppLifecycleState(AppLifecycleState state) =>
+      _session.setForeground(playerVisible(state));
 
   void _bind() {
     final player = _session.player;
@@ -257,19 +259,19 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     unawaited(HapticFeedback.selectionClick());
     setState(() => _panel = null);
     _session.setLocked(true);
-    _say('已锁定，点屏幕显示锁图标');
+    _say(tr('已锁定，点屏幕显示锁图标'));
   }
 
   void _unlock() {
     unawaited(HapticFeedback.selectionClick());
     _session.setLocked(false);
     _show();
-    _say('已解锁');
+    _say(tr('已解锁'));
   }
 
   void _tapUp(TapUpDetails details, double width, bool full) {
     if (_session.locked) {
-      _say('已锁定，点屏幕显示锁图标');
+      _say(tr('已锁定，点屏幕显示锁图标'));
       return;
     }
     final x = details.localPosition.dx;
@@ -362,7 +364,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
 
   void _back(bool full) {
     if (_session.locked) {
-      _say('已锁定，点屏幕显示锁图标');
+      _say(tr('已锁定，点屏幕显示锁图标'));
       return;
     }
     if (_panel != null) {
@@ -377,11 +379,6 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
 
   void _openPanel(_Panel panel) {
     _hideTimer?.cancel();
-    if (panel == _Panel.episodes) {
-      _segment = 0;
-      _selecting = false;
-      _selected.clear();
-    }
     setState(() => _panel = panel);
   }
 
@@ -393,14 +390,13 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   void _select(bool selecting) => setState(() {
     _selecting = selecting;
     _selected.clear();
-    _segment = 0;
   });
 
   void _saveFailed() {
     if (!mounted) return;
     ScaffoldMessenger.of(
       context,
-    ).showSnackBar(const SnackBar(content: Text('播放偏好未能保存，请重试')));
+    ).showSnackBar(SnackBar(content: Text(tr('播放偏好未能保存，请重试'))));
   }
 
   Future<void> _change(Future<void> Function() change) async {
@@ -444,41 +440,64 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       data: dark,
       child: Builder(builder: (context) => _video(context, full)),
     );
-    return PopScope(
-      canPop: !full && !_selecting && _panel == null && !_session.locked,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _back(full);
-      },
-      child: AnnotatedRegion<SystemUiOverlayStyle>(
-        value: full
-            ? AppTheme.systemBars(Brightness.dark)
-            : AppTheme.systemBars(theme.brightness).copyWith(
-                statusBarIconBrightness: Brightness.light,
-                statusBarBrightness: Brightness.dark,
-              ),
-        child: full
-            ? Scaffold(backgroundColor: Colors.black, body: video)
-            : Scaffold(
-                backgroundColor: theme.colorScheme.surface,
-                body: Column(
-                  children: [
-                    ColoredBox(
-                      color: Colors.black,
-                      child: SizedBox(
-                        width: double.infinity,
-                        height: MediaQuery.paddingOf(context).top,
-                      ),
-                    ),
-                    AspectRatio(aspectRatio: 16 / 9, child: video),
-                    Expanded(child: _details(context)),
-                  ],
+    return DesktopPlayerShortcuts(
+      controller: _inputs,
+      repeatSeek: false,
+      child: PopScope(
+        canPop: !full && !_selecting && _panel == null && !_session.locked,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _back(full);
+        },
+        child: AnnotatedRegion<SystemUiOverlayStyle>(
+          value: full
+              ? AppTheme.systemBars(Brightness.dark)
+              : AppTheme.systemBars(theme.brightness).copyWith(
+                  statusBarIconBrightness: Brightness.light,
+                  statusBarBrightness: Brightness.dark,
                 ),
-              ),
+          child: full
+              ? Scaffold(backgroundColor: Colors.black, body: video)
+              : Scaffold(
+                  backgroundColor: theme.colorScheme.surface,
+                  body: Column(
+                    children: [
+                      ColoredBox(
+                        color: Colors.black,
+                        child: SizedBox(
+                          width: double.infinity,
+                          height: MediaQuery.paddingOf(context).top,
+                        ),
+                      ),
+                      AspectRatio(aspectRatio: 16 / 9, child: video),
+                      Expanded(child: _details(context)),
+                    ],
+                  ),
+                ),
+        ),
       ),
     );
   }
 
   Widget _video(BuildContext context, bool full) {
+    return PlayerPointerRegion(
+      controller: _inputs,
+      enabled: _panel == null,
+      child: _videoBody(context, full),
+    );
+  }
+
+  late final _inputs = PlayerInputController(
+    session: () => _session,
+    scope: PlayerInputScope.video,
+    onHint: _say,
+    onFullscreen:
+        widget.onFullscreen ??
+        () => _rotate(
+          MediaQuery.sizeOf(context).width > MediaQuery.sizeOf(context).height,
+        ),
+  );
+
+  Widget _videoBody(BuildContext context, bool full) {
     final session = _session;
     final locked = session.locked;
     final visible = !locked && (_visible || _pinned);
@@ -502,8 +521,6 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           video: session.videoSize,
           fit: session.videoFit,
           style: session.danmakuStyle,
-          // 从顶栏下方起算，避免弹幕遮挡顶部控件与底部进度/图标区。
-          topLimit: 56,
         ),
         SwipeControls(
           session: session,
@@ -663,7 +680,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 : 6,
           ),
           onUnlock: _unlock,
-          onBlocked: () => _say('已锁定，点击锁图标解锁'),
+          onBlocked: () => _say(tr('已锁定，点击锁图标解锁')),
         ),
       ],
     );
@@ -674,6 +691,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
 
   Widget _miniControls(BuildContext context) {
     final session = _session;
+    final padding = MediaQuery.paddingOf(context);
+    final left = padding.left + 4;
+    final right = padding.right + 4;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -690,27 +710,33 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           ),
         ),
         Positioned(
-          left: 4,
-          right: 4,
+          left: left,
+          right: right,
           top: 0,
           height: 48,
           child: Row(
             children: [
               _icon(
                 Icons.arrow_back_rounded,
-                '返回',
+                tr('返回'),
                 () => unawaited(Navigator.maybePop(context)),
               ),
+              if (PlayerHomeButton.available(context))
+                const PlayerHomeButton(size: 44),
               const Spacer(),
               if (widget.onMiniWindow case final onMiniWindow?)
-                _icon(Icons.picture_in_picture_alt_rounded, '小窗', onMiniWindow),
-              _icon(Icons.settings_rounded, '播放设置', _openSettings),
+                _icon(
+                  Icons.picture_in_picture_alt_rounded,
+                  tr('小窗'),
+                  onMiniWindow,
+                ),
+              _icon(Icons.settings_rounded, tr('播放设置'), _openSettings),
             ],
           ),
         ),
         Positioned(
-          left: 4,
-          right: 4,
+          left: left,
+          right: right,
           bottom: 4,
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -736,7 +762,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                     if (session.danmakuSupported) _danmakuButton(context),
                     _icon(
                       Icons.fullscreen_rounded,
-                      '全屏',
+                      tr('全屏'),
                       widget.onFullscreen ?? () => _rotate(false),
                       size: 40,
                     ),
@@ -756,6 +782,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     final padding = MediaQuery.viewPaddingOf(context);
     final left = math.max(padding.left, 20.0);
     final right = math.max(padding.right, 20.0);
+    final top = math.max(padding.top, 8.0);
+    final bottom = math.max(padding.bottom, 8.0);
     const shadow = [Shadow(color: Color(0x66000000), blurRadius: 2)];
     final ready = session.ready;
     return Stack(
@@ -784,11 +812,13 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         Positioned(
           left: left,
           right: right,
-          top: 8,
+          top: top,
           height: 56,
           child: Row(
             children: [
-              _icon(Icons.arrow_back_rounded, '退出全屏', () => _rotate(true)),
+              _icon(Icons.arrow_back_rounded, tr('退出全屏'), () => _rotate(true)),
+              if (PlayerHomeButton.available(context))
+                const PlayerHomeButton(size: 44),
               const SizedBox(width: 4),
               Expanded(
                 child: Column(
@@ -856,10 +886,14 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               const SizedBox(width: 4),
               if (session.danmakuSupported) _danmakuButton(context),
               if (widget.onMiniWindow case final onMiniWindow?)
-                _icon(Icons.picture_in_picture_alt_rounded, '小窗', onMiniWindow),
+                _icon(
+                  Icons.picture_in_picture_alt_rounded,
+                  tr('小窗'),
+                  onMiniWindow,
+                ),
               _icon(
                 Icons.settings_rounded,
-                '播放设置',
+                tr('播放设置'),
                 () => _openPanel(_Panel.settings),
               ),
             ],
@@ -868,14 +902,14 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         Positioned(
           left: left + 8,
           right: right + 8,
-          bottom: 60,
+          bottom: bottom + 52,
           height: 28,
           child: _progress(context, thumb: 8),
         ),
         Positioned(
           left: left,
           right: right,
-          bottom: 8,
+          bottom: bottom,
           height: 48,
           child: Row(
             children: [
@@ -885,7 +919,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               const SizedBox(width: 8),
               _icon(
                 Icons.skip_previous_rounded,
-                '上一集',
+                tr('上一集'),
                 session.hasPrevious
                     ? () => unawaited(session.previous())
                     : null,
@@ -893,14 +927,14 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               ),
               _icon(
                 Icons.skip_next_rounded,
-                '下一集',
+                tr('下一集'),
                 session.hasNext ? () => unawaited(session.next()) : null,
                 iconSize: 28,
               ),
               const Spacer(),
               _icon(
                 Icons.playlist_play_rounded,
-                '选集',
+                tr('选集'),
                 () => _openPanel(_Panel.episodes),
                 iconSize: 28,
               ),
@@ -908,7 +942,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 link: _links[_Panel.quality]!,
                 child: _textButton(
                   session.qualityLabel,
-                  '清晰度',
+                  tr('清晰度'),
                   ready && !session.local
                       ? () => _openPanel(_Panel.quality)
                       : null,
@@ -918,7 +952,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 link: _links[_Panel.speed]!,
                 child: _textButton(
                   '${session.speed}x',
-                  '倍速',
+                  tr('倍速'),
                   ready ? () => _openPanel(_Panel.speed) : null,
                   bold: true,
                 ),
@@ -927,14 +961,18 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 link: _links[_Panel.fit]!,
                 child: _icon(
                   Icons.aspect_ratio_rounded,
-                  '画面比例 · ${session.videoFit.label}',
+                  tr('画面比例 · {0}', [session.videoFit.label]),
                   () => _openPanel(_Panel.fit),
                   color: session.videoFit == VideoFit.auto
                       ? null
                       : Theme.of(context).colorScheme.primary,
                 ),
               ),
-              _icon(Icons.fullscreen_exit_rounded, '退出全屏', () => _rotate(true)),
+              _icon(
+                Icons.fullscreen_exit_rounded,
+                tr('退出全屏'),
+                () => _rotate(true),
+              ),
             ],
           ),
         ),
@@ -946,7 +984,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     final playing = !_session.paused;
     return _icon(
       playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-      playing ? '暂停' : '播放',
+      playing ? tr('暂停') : tr('播放'),
       _session.ready ? _session.togglePlayback : null,
       size: size,
       iconSize: iconSize,
@@ -977,7 +1015,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     final enabled = _session.danmakuEnabled;
     return _icon(
       enabled ? Icons.subtitles_rounded : Icons.subtitles_off_rounded,
-      enabled ? '关闭弹幕' : '打开弹幕',
+      enabled ? tr('关闭弹幕') : tr('打开弹幕'),
       () => _change(_session.toggleDanmaku),
       color: enabled ? Theme.of(context).colorScheme.primary : null,
       size: 40,
@@ -1140,7 +1178,10 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 color: Colors.white,
               ),
               Text(
-                '${forward ? '快进' : '快退'} ${_streak.abs() * 10} 秒',
+                tr('{0} {1} 秒', [
+                  forward ? tr('快进') : tr('快退'),
+                  _streak.abs() * 10,
+                ]),
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 14,
@@ -1167,7 +1208,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       children: [
         const Icon(Icons.fast_forward_rounded, size: 16, color: Colors.white),
         Text(
-          '${_session.store.playbackPreferences.boostLabel}播放中',
+          tr('{0}播放中', [_session.store.playbackPreferences.boostLabel]),
           style: const TextStyle(
             color: Colors.white,
             fontSize: 14,
@@ -1191,7 +1232,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     ];
     final level = battery.level.clamp(0, 100);
     return Semantics(
-      label: '电量 $level%',
+      label: tr('电量 {0}%', [level]),
       excludeSemantics: true,
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1231,238 +1272,75 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               style: const TextStyle(color: Colors.white, fontSize: 13),
             ),
           ),
-          TextButton(
-            onPressed: _session.saveProgress,
-            child: const Text('重试保存'),
-          ),
+          TextButton(onPressed: _session.saveProgress, child: Text(tr('重试保存'))),
         ],
       ),
     ),
   );
 
-  static const _episodeSegmentSize = 30;
-
   Widget _panelBody(BuildContext context, _Panel panel) {
     final colors = Theme.of(context).colorScheme;
     final right = MediaQuery.viewPaddingOf(context).right;
+    final session = _session;
     final episodes = panel == _Panel.episodes;
     return Material(
       color: colors.surfaceContainerLow.withValues(alpha: .94),
       child: Padding(
         padding: EdgeInsets.only(right: right, top: 8),
-        child: episodes
-            ? _episodesPanel(context, colors)
-            : _settingsPanel(context),
-      ),
-    );
-  }
-
-  Widget _settingsPanel(BuildContext context) {
-    final session = _session;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SheetHeader(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text('播放设置', style: sheetTitle),
-            const Expanded(child: SizedBox.shrink()),
-            IconButton(
-              onPressed: _closePanel,
-              icon: const Icon(Icons.close_rounded),
-              tooltip: '关闭',
+            SheetHeader(
+              children: [
+                Text(episodes ? tr('选集') : tr('播放设置'), style: sheetTitle),
+                Expanded(
+                  child: Text(
+                    episodes
+                        ? tr('共 {0} 集', [session.detail.episodes.length])
+                        : '',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  onPressed: _closePanel,
+                  icon: const Icon(Icons.close_rounded),
+                  tooltip: tr('关闭'),
+                ),
+              ],
+            ),
+            Expanded(
+              child: episodes
+                  ? EpisodeGrid(
+                      episodes: session.detail.episodes,
+                      current: session.index,
+                      selecting: false,
+                      selected: const {},
+                      touch: true,
+                      onSelectionChanged: () {},
+                      onPick: (index) {
+                        _closePanel();
+                        if (index != session.index) {
+                          unawaited(session.play(index));
+                        }
+                      },
+                    )
+                  : PlaybackSettingsList(
+                      session: session,
+                      onFailure: _saveFailed,
+                      onCast: () {
+                        _closePanel();
+                        unawaited(startCast(context, session));
+                      },
+                    ),
             ),
           ],
         ),
-        Expanded(
-          child: PlaybackSettingsList(
-            session: session,
-            onFailure: _saveFailed,
-            onCast: () {
-              _closePanel();
-              unawaited(startCast(context, session));
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _episodesPanel(BuildContext context, ColorScheme colors) {
-    final session = _session;
-    final allEpisodes = session.detail.episodes;
-    final seasons = session.detail.seasons;
-    final segmentCount = math.max(
-      1,
-      (allEpisodes.length / _episodeSegmentSize).ceil(),
-    );
-    final seg = _segment.clamp(0, segmentCount - 1);
-    final segmentStart = seg * _episodeSegmentSize;
-    final segmentEnd = math.min(
-      segmentStart + _episodeSegmentSize,
-      allEpisodes.length,
-    );
-    final visibleEpisodes = _selecting
-        ? allEpisodes
-        : allEpisodes.sublist(segmentStart, segmentEnd);
-    final offset = _selecting ? 0 : segmentStart;
-    final current =
-        session.index >= offset && session.index < offset + visibleEpisodes.length
-        ? session.index - offset
-        : -1;
-    final all = _selected.length == allEpisodes.length;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SheetHeader(
-          children: _selecting
-              ? [
-                  Expanded(
-                    child: Text('已选 ${_selected.length} 集', style: sheetTitle),
-                  ),
-                  TextButton(
-                    onPressed: () => _select(false),
-                    child: const Text('取消'),
-                  ),
-                  TextButton(
-                    onPressed: () => setState(() {
-                      all
-                          ? _selected.clear()
-                          : _selected.addAll(
-                              List.generate(allEpisodes.length, (i) => i),
-                            );
-                    }),
-                    child: Text(all ? '取消全选' : '全选'),
-                  ),
-                  FilledButton(
-                    onPressed: _selected.isEmpty
-                        ? null
-                        : () {
-                            _download();
-                            _closePanel();
-                          },
-                    child: const Text('下载'),
-                  ),
-                ]
-              : [
-                  const Text('选集', style: sheetTitle),
-                  Expanded(
-                    child: Text(
-                      '共 ${allEpisodes.length} 集',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                  if (_canDownload)
-                    IconButton(
-                      onPressed: () => _select(true),
-                      icon: const Icon(Icons.download_rounded),
-                      tooltip: '下载选集',
-                    ),
-                  IconButton(
-                    onPressed: _closePanel,
-                    icon: const Icon(Icons.close_rounded),
-                    tooltip: '关闭',
-                  ),
-                ],
-        ),
-        Expanded(
-          child: EpisodeGrid(
-            header: !_selecting
-                ? _episodesLayerHeader(seasons, allEpisodes)
-                : null,
-            episodes: visibleEpisodes,
-            current: current,
-            selecting: _selecting,
-            selected: _selected,
-            touch: true,
-            onSelectionChanged: () => setState(() {}),
-            onPick: (index) {
-              _closePanel();
-              final real = offset + index;
-              if (real != session.index) {
-                unawaited(session.play(real));
-              }
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// 集数网格上方两层标签：第一层季切换，第二层每 30 集一段。
-  Widget? _episodesLayerHeader(
-    List<DramaSeason> seasons,
-    List<Episode> allEpisodes,
-  ) {
-    final hasSeasons = seasons.isNotEmpty;
-    final segments = (allEpisodes.length / _episodeSegmentSize).ceil();
-    if (!hasSeasons && segments <= 1) return null;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (hasSeasons)
-            _layerChipRow([
-              for (final season in seasons)
-                _layerChip(
-                  label: season.label,
-                  selected: season.drama.id == _session.detail.drama.id,
-                  onTap: () {
-                    if (_segment != 0) _segment = 0;
-                    unawaited(_playSeason(season));
-                  },
-                ),
-            ]),
-          if (segments > 1) ...[
-            const SizedBox(height: 6),
-            _layerChipRow([
-              for (var i = 0; i < segments; i++)
-                _layerChip(
-                  label: _segmentLabel(i, allEpisodes.length),
-                  selected: i == _segment.clamp(0, segments - 1),
-                  onTap: () => setState(() => _segment = i),
-                ),
-            ]),
-          ],
-        ],
       ),
-    );
-  }
-
-  String _segmentLabel(int index, int total) {
-    final start = index * _episodeSegmentSize + 1;
-    final end = math.min((index + 1) * _episodeSegmentSize, total);
-    return '$start-$end';
-  }
-
-  Widget _layerChipRow(List<Widget> chips) => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
-    child: Row(spacing: 8, children: chips),
-  );
-
-  Widget _layerChip({
-    required String label,
-    required bool selected,
-    required VoidCallback onTap,
-  }) {
-    final colors = Theme.of(context).colorScheme;
-    return ChoiceChip(
-      label: Text(label),
-      selected: selected,
-      showCheckmark: false,
-      visualDensity: VisualDensity.compact,
-      selectedColor: colors.secondaryContainer,
-      labelStyle: TextStyle(
-        fontSize: 13,
-        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-        color: selected ? colors.onSecondaryContainer : colors.onSurfaceVariant,
-      ),
-      onSelected: (_) => onTap(),
     );
   }
 
@@ -1489,7 +1367,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           _ => _options<int>(
             values: [...session.qualities, 0],
             selected: session.quality,
-            label: (value) => value == 0 ? '自动' : '${value}P',
+            label: (value) => value == 0 ? tr('自动') : '${value}P',
             onSelected: (value) => _change(() => session.setQuality(value)),
           ),
         },
@@ -1556,7 +1434,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      for (final (index, label) in const ['简介', '选集'].indexed)
+                      for (final (index, label) in [tr('简介'), tr('选集')].indexed)
                         Expanded(child: _tabButton(context, index, label)),
                     ],
                   ),
@@ -1635,8 +1513,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     final drama = session.detail.drama;
     final meta = [
       SourceSite.byId(drama.source).name,
-      '共 ${session.detail.episodes.length} 集',
-      if (drama.releaseLabel != '状态未知') drama.releaseLabel,
+      tr('共 {0} 集', [session.detail.episodes.length]),
+      if (drama.releaseLabel != tr('状态未知')) drama.releaseLabel,
       if (drama.category.isNotEmpty) drama.category,
     ];
     final description = drama.description.trim();
@@ -1676,7 +1554,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         ),
         const SizedBox(height: 10),
         Text(
-          description.isEmpty ? '暂无简介' : description,
+          description.isEmpty ? tr('暂无简介') : description,
           style: TextStyle(
             fontSize: 14,
             height: 1.6,
@@ -1696,7 +1574,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               tagSize: 12,
               sectionSize: 15,
               collapsed: false,
-              currentStatus: '正在播放',
+              currentStatus: tr('正在播放'),
               onSelected: (season) => unawaited(_playSeason(season)),
             ),
           ),
@@ -1707,7 +1585,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   Future<void> _playSeason(DramaSeason season) async {
     if (_session.switchingSeason) return;
     if (!await _session.playSeason(season) && mounted) {
-      _say('${season.label}切换失败，请稍后重试');
+      _say(tr('{0}切换失败，请稍后重试', [season.label]));
     }
   }
 
@@ -1717,7 +1595,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     final episodes = session.detail.episodes;
     final drama = session.detail.drama;
     final all = _selected.length == episodes.length;
-    final status = drama.releaseLabel == '状态未知'
+    final status = drama.releaseLabel == tr('状态未知')
         ? ''
         : '${drama.releaseLabel} · ';
     final header = SizedBox(
@@ -1729,8 +1607,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
             Expanded(
               child: Text(
                 _selecting
-                    ? '已选 ${_selected.length} 集'
-                    : '$status共 ${episodes.length} 集',
+                    ? tr('已选 {0} 集', [_selected.length])
+                    : tr('{0}共 {1} 集', [status, episodes.length]),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
@@ -1740,7 +1618,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               IconButton(
                 onPressed: () => _select(true),
                 icon: const Icon(Icons.download_rounded),
-                tooltip: '下载选集',
+                tooltip: tr('下载选集'),
               ),
           ],
         ),
@@ -1770,7 +1648,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               children: [
                 TextButton(
                   onPressed: () => _select(false),
-                  child: const Text('取消'),
+                  child: Text(tr('取消')),
                 ),
                 TextButton(
                   onPressed: () => setState(() {
@@ -1780,13 +1658,13 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                             List.generate(episodes.length, (i) => i),
                           );
                   }),
-                  child: Text(all ? '取消全选' : '全选'),
+                  child: Text(all ? tr('取消全选') : tr('全选')),
                 ),
                 const Spacer(),
                 FilledButton.icon(
                   onPressed: _selected.isEmpty ? null : _download,
                   icon: const Icon(Icons.download_rounded, size: 18),
-                  label: const Text('下载'),
+                  label: Text(tr('下载')),
                 ),
               ],
             ),

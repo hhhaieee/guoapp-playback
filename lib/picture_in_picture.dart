@@ -8,13 +8,9 @@ import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app_device.dart';
-import 'diary_service.dart';
 import 'window_on_top.dart';
 
 typedef MiniWindowFrame = ({double left, double top, double extent});
-
-/// 系统画中画发出的操作。[seconds] 仅 seek 动作携带（快进为正、快退为负）。
-typedef PictureInPictureAction = void Function(String action, [double? seconds]);
 
 const desktopMinimumSize = Size(960, 640);
 const _miniExtent = 480.0;
@@ -49,7 +45,7 @@ class PictureInPicture extends ChangeNotifier {
   bool get _system => _ios || defaultTargetPlatform == TargetPlatform.android;
   MethodChannel get _channel => _ios ? _iosChannel : AppDevice.channel;
 
-  PictureInPictureAction? onAction;
+  void Function(String action)? onAction;
   bool _supported = false;
   bool _iosPossible = false;
   bool _active = false;
@@ -66,7 +62,9 @@ class PictureInPicture extends ChangeNotifier {
   bool get available => switch (defaultTargetPlatform) {
     TargetPlatform.android => _supported,
     TargetPlatform.iOS => _supported && (_iosPossible || _active),
-    TargetPlatform.windows || TargetPlatform.macOS => true,
+    TargetPlatform.windows ||
+    TargetPlatform.macOS ||
+    TargetPlatform.linux => true,
     _ => false,
   };
 
@@ -93,9 +91,6 @@ class PictureInPicture extends ChangeNotifier {
   Future<void> _handle(MethodCall call) async {
     final arguments = call.arguments;
     switch (call.method) {
-      // 诊断版：Swift 侧事件经此回写 App 日记（Swift 的 NSLog 不会进用户可复制的日记）。
-      case 'pipDiag':
-        if (arguments is String) DiaryService.add(arguments);
       case 'pictureInPictureChanged':
         _setActive(arguments is Map && arguments['active'] == true);
       case 'pictureInPicturePending':
@@ -111,15 +106,8 @@ class PictureInPicture extends ChangeNotifier {
         _iosPossible = possible;
         notifyListeners();
       case 'pictureInPictureAction':
-        if (arguments is Map && arguments['action'] is String) {
-          // play/pause/toggle 不带 seconds；seek 才带。
-          final action = arguments['action'] as String;
-          final seconds = arguments['seconds'];
-          DiaryService.add('[PiP/D] ★收到action=$action seconds=$seconds');
-          onAction?.call(
-            action,
-            seconds is num ? seconds.toDouble() : null,
-          );
+        if (arguments case {'action': final String action}) {
+          onAction?.call(action);
         }
     }
   }
@@ -162,8 +150,6 @@ class PictureInPicture extends ChangeNotifier {
     required bool hasNext,
     required bool autoEnter,
     Player? iosPlayer,
-    Duration duration = Duration.zero,
-    Duration position = Duration.zero,
   }) {
     if (!_system || !_supported) return;
     if (_ios) {
@@ -171,21 +157,9 @@ class PictureInPicture extends ChangeNotifier {
         clear();
         return;
       }
-      // 去重键与上游一致：只有播放态变化才需要更新原生。
-      // 不能把 duration/position 放进去重键——position 每 0.5 秒推进都会
-      // 触发 update()，而上游 Swift 的 update() 每次都会重设
-      // canStartPictureInPictureAutomaticallyFromInline = autoEnter，
-      // 导致「点返回全屏 → 小窗又自动弹回」的死循环。
-      final next = (
-        player: iosPlayer,
-        playing: playing,
-        autoEnter: autoEnter,
-      );
+      final next = (player: iosPlayer, playing: playing, autoEnter: autoEnter);
       if (_iosSent == next) return;
       _iosSent = next;
-      DiaryService.add(
-        '[PiP/D] 喂给SW playing=$playing autoEnter=$autoEnter',
-      );
       unawaited(_updateIOS(iosPlayer, playing, autoEnter, ++_iosUpdate));
       return;
     }
@@ -259,6 +233,7 @@ class PictureInPicture extends ChangeNotifier {
         await AppDevice.channel.invokeMethod<void>('setMiniWindow', {
           'enabled': true,
           'aspect': ratio,
+          'alwaysOnTop': miniWindowOnTop.value,
           if (frame != null) ...{
             'left': frame.left.round(),
             'top': frame.top.round(),

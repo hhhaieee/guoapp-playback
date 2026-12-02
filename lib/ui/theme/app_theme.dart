@@ -1,9 +1,28 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'motion.dart';
 
 abstract final class AppTheme {
+  static List<String> get cjkFontFallback {
+    if (Platform.isWindows) {
+      return const ['Microsoft YaHei'];
+    }
+    if (Platform.isIOS || Platform.isMacOS) {
+      return const ['PingFang SC', 'Hiragino Sans GB'];
+    }
+    if (Platform.isLinux) {
+      return const [
+        'Noto Sans CJK SC',
+        'Source Han Sans SC',
+        'WenQuanYi Micro Hei',
+      ];
+    }
+    return const ['Noto Sans CJK SC', 'Noto Sans SC'];
+  }
+
   static ThemeMode mode(String preference) => switch (preference) {
     'light' => ThemeMode.light,
     'dark' => ThemeMode.dark,
@@ -61,6 +80,7 @@ abstract final class AppTheme {
     final theme = ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
+      fontFamilyFallback: cjkFontFallback,
       scaffoldBackgroundColor: scheme.surface,
       pageTransitionsTheme: pageTransitions(
         television: television,
@@ -116,8 +136,7 @@ abstract final class AppTheme {
     return television ? _television(titled) : titled;
   }
 
-  /// 「星星」主题：深蓝夜空背景 + 青蓝发光主色，弱化 Material 默认暖色，
-  /// 形成冷色科技感。深色模式下最为明显，浅色模式同样保持冷蓝基调。
+  /// 星星主题：深蓝夜空 + 青蓝主色，独立配色不依赖 fromSeed。
   static ColorScheme _starScheme(ColorScheme base, Brightness brightness) {
     if (brightness == Brightness.dark) {
       return base.copyWith(

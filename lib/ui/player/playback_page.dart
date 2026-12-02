@@ -1,13 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../app_device.dart';
-import '../../diary_service.dart';
+import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../picture_in_picture.dart';
 import '../../playback_session.dart';
@@ -43,10 +42,6 @@ class _PlaybackPageState extends State<PlaybackPage> {
   bool _locked = false;
   Player? _bound;
   StreamSubscription<bool>? _playing;
-  // 系统画中画需要 mpv 的真实播放位置持续驱动原生时间轴。session 内部的
-  // position 监听只更新弹幕/预加载，不会 notifyListeners 到本页，因此这里
-  // 单独监听 position，把最新位置经 _pip.update 传给 Swift。
-  StreamSubscription<Duration>? _pipPosition;
 
   PlaybackSession get _session => widget.handle.session;
 
@@ -59,15 +54,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
   @override
   void initState() {
     super.initState();
-    DiaryService.add(
-      '[Diag/D] ★PlaybackPage.initState pos=${widget.handle.session.player.state.position} lifecycle=${WidgetsBinding.instance.lifecycleState?.name ?? '?'}',
-    );
-    unawaited(
-      VolumeKeysHud.instance.setPlayerMode(
-        true,
-        hudEnabled: widget.store.playbackPreferences.volumeKeysHud,
-      ),
-    );
+    unawaited(VolumeKeysHud.instance.setPlayerMode(true, hudEnabled: true));
     _session.addListener(_changed);
     _padFullscreen.addListener(_padFullscreenChanged);
     _pip.addListener(_pipChanged);
@@ -78,15 +65,6 @@ class _PlaybackPageState extends State<PlaybackPage> {
 
   @override
   void dispose() {
-    // 全链路诊断：播放页销毁往往是「画面卡住」的直接原因（clear → 原生 handle=nil）。
-    // 记录销毁时刻的 PiP 状态与播放器状态，判断是正常退出还是画中画返回误触发。
-    DiaryService.add(
-      '[Diag/D] ★PlaybackPage.dispose lifecycle=${WidgetsBinding.instance.lifecycleState?.name ?? '?'} '
-      'pipShown=${_pip.shown} pipActive=${_pip.active} pipLeaving=${_pip.leaving} '
-      'playing=${_session.player.state.playing} '
-      'ready=${_session.ready} pos=${_session.player.state.position}\n'
-      '${StackTrace.current}',
-    );
     unawaited(VolumeKeysHud.instance.setPlayerMode(false, hudEnabled: true));
     _session.removeListener(_changed);
     _pip.removeListener(_pipChanged);
@@ -94,7 +72,6 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _pip.clear();
     if (_pip.window) unawaited(_restore());
     unawaited(_playing?.cancel());
-    unawaited(_pipPosition?.cancel());
     _pageScope.dispose();
     if (_padFullscreen.value) _applyPadFullscreen(false);
     _padFullscreen.dispose();
@@ -136,42 +113,8 @@ class _PlaybackPageState extends State<PlaybackPage> {
     if (identical(player, _bound)) return;
     _bound = player;
     unawaited(_playing?.cancel());
-    unawaited(_pipPosition?.cancel());
     _playing = player.stream.playing.listen((_) => _sync());
-    // 对齐上游：画中画的 playing/autoEnter 只在 _sync()（playing 状态变化、
-    // 生命周期）时喂给原生。绝不能监听 position 高频喂入——Swift 的 update()
-    // 每次都会重设 canStartPictureInPictureAutomaticallyFromInline = autoEnter，
-    // 退出瞬间 position 流把抖动的 playing/autoEnter=false→true 反复喂下去，
-    // 系统就把小窗又自动弹起，形成「返回全屏→自动重进→状态翻反→卡住」死循环。
-    // 上游不监听 position，所以同样 Swift 层却不会卡。此处只保留低频诊断读数。
-    _pipPosition = player.stream.position.listen((_) => _pipDiag());
   }
-
-  /// 仅做低频诊断（每 2 秒读 mpv 的 vid/current-vo），不再喂画中画状态。
-  void _pipDiag() {
-    if (!mounted) return;
-    final session = _session;
-    final diagNow = DateTime.now();
-    if (_vidDiagAt == null || diagNow.difference(_vidDiagAt!).inSeconds >= 2) {
-      _vidDiagAt = diagNow;
-      final platform = session.player.platform;
-      if (platform is NativePlayer) {
-        unawaited(() async {
-          try {
-            final vid = await platform.getProperty('vid');
-            final vo = await platform.getProperty('current-vo');
-            DiaryService.add(
-              '[Diag/S] mpv状态 vid=$vid vo=$vo playing=${session.player.state.playing} pipActive=${_pip.active}',
-            );
-          } catch (_) {}
-        }());
-      }
-    }
-  }
-
-  // 诊断：每 2 秒读一次 mpv 的 vid / current-vo，确认「字幕在动但画面卡住」
-  // 是不是 vid 被设成 no（关视频输出）导致。
-  DateTime? _vidDiagAt;
 
   void _sync() {
     if (!mounted) return;
@@ -192,8 +135,6 @@ class _PlaybackPageState extends State<PlaybackPage> {
           !_television &&
           !_audio &&
           widget.store.playbackPreferences.autoPictureInPicture,
-      duration: session.player.state.duration,
-      position: session.player.state.position,
     );
     _pip.resize(session.aspectRatio);
   }
@@ -201,15 +142,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
   void _pipChanged() {
     if (!mounted) return;
     final shown = _pip.shown;
-    DiaryService.add(
-      '[Diag/D] _pipChanged shown=$shown active=${_pip.active} leaving=${_pip.leaving} lifecycle=${WidgetsBinding.instance.lifecycleState?.name ?? '?'} mounted=$mounted',
-    );
     if (shown && !_shown) _closeRoutesAbove();
     if (!shown && _shown) _pageScope.requestFocus();
     _shown = shown;
-    // 系统画中画激活期间保留媒体控制，控制中心/线控/画中画的换集、
-    // 选集面板切季命令才能送达（此时后台播放被互斥关闭）。
-    if (Platform.isIOS) _session.setPipActive(_pip.systemWindowActive);
     if (!_television) {
       _session.setForeground(
         playerVisible(WidgetsBinding.instance.lifecycleState),
@@ -225,26 +160,18 @@ class _PlaybackPageState extends State<PlaybackPage> {
     Navigator.of(context).popUntil((other) => other == route);
   }
 
-  void _action(String action, [double? seconds]) {
-    DiaryService.add('[PiP/D] ★执行action=$action seconds=$seconds 当前pos=${_session.player.state.position}');
+  void _action(String action) {
     switch (action) {
-      // 系统画中画点快进/后退时，iOS 会在同一瞬间连发 pause→seek→play。
-      // 绝不能用 togglePlayback() 的翻转语义：pause 尚未异步生效时 play 读到的
-      // player.state.playing 仍是旧值 true，导致 play 被跳过、播放器停在暂停态，
-      // 表现为「快进失效 / 后退时好时坏」。改用幂等的显式设置，不受异步状态影响。
       case 'play':
-        _session.resumeFromPictureInPicture();
+        if (!_session.player.state.playing) _session.togglePlayback();
       case 'pause':
-        _session.pauseFromPictureInPicture();
+        if (_session.player.state.playing) _session.togglePlayback();
       case 'toggle':
         _session.togglePlayback();
       case 'previous':
         unawaited(_session.previous());
       case 'next':
         unawaited(_session.next());
-      case 'seek':
-        // 系统画中画快进/快退按钮：按系统给的秒数相对跳转。
-        if (seconds != null) _session.seekBy(seconds.round());
     }
   }
 
@@ -264,24 +191,6 @@ class _PlaybackPageState extends State<PlaybackPage> {
   Future<void> _close() async {
     await _restore();
     if (mounted) Navigator.pop(context);
-  }
-
-  KeyEventResult _key(FocusNode _, KeyEvent event) {
-    final key = event.logicalKey;
-    final size = MediaQuery.sizeOf(context);
-    final form = AppScope.formFactorOf(context);
-    if (!desktopPlatform ||
-        form != FormFactor.window && form != FormFactor.pad ||
-        _padFullscreen.value ||
-        _windowFullscreen ||
-        size.width > size.height ||
-        key != LogicalKeyboardKey.f11 &&
-            key != LogicalKeyboardKey.enter &&
-            key != LogicalKeyboardKey.numpadEnter) {
-      return KeyEventResult.ignored;
-    }
-    if (event is KeyDownEvent) _padFullscreen.value = true;
-    return KeyEventResult.handled;
   }
 
   void _padFullscreenChanged() {
@@ -321,7 +230,6 @@ class _PlaybackPageState extends State<PlaybackPage> {
           node: _pageScope,
           autofocus: true,
           descendantsAreFocusable: !ios || !shown,
-          onKeyEvent: _key,
           child: Offstage(
             offstage: shown,
             child: MediaQuery(
@@ -335,7 +243,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
             body: Center(
               child: OutlinedButton(
                 onPressed: () => unawaited(_enterMini()),
-                child: const Text('返回播放器'),
+                child: Text(tr('返回播放器')),
               ),
             ),
           )
@@ -366,17 +274,20 @@ class _PlaybackPageState extends State<PlaybackPage> {
     if (desktopPlatform) {
       final size = MediaQuery.sizeOf(context);
       return switch (form) {
+        FormFactor.phone when _padFullscreen.value => _padPage(context, mini),
         FormFactor.phone
             when _wideVideo &&
                 !widget.store.playbackPreferences.portraitStyleForWide =>
           LandscapePlayerPage(
             store: widget.store,
             handle: widget.handle,
+            onFullscreen: () => _padFullscreen.value = true,
             onMiniWindow: mini,
           ),
         FormFactor.phone => PortraitPlayerPage(
           store: widget.store,
           handle: widget.handle,
+          onShortcutFullscreen: () => _padFullscreen.value = true,
           onMiniWindow: mini,
         ),
         FormFactor.pad => _padPage(context, mini),
@@ -442,6 +353,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
             store: widget.store,
             handle: widget.handle,
             onFullscreen: _wideVideo ? () => _padFullscreen.value = true : null,
+            onShortcutFullscreen: desktopPlatform
+                ? () => _padFullscreen.value = true
+                : null,
             onMiniWindow: mini,
           );
   }

@@ -65,6 +65,7 @@ type LibraryDrama struct {
 }
 
 type nativeInput struct {
+	Message         string                  `json:"message"`
 	SystemProxy     nativeSystemProxy       `json:"systemProxy"`
 	Settings        nativeResourceSettings  `json:"settings"`
 	JobIDs          []string                `json:"jobIds"`
@@ -91,7 +92,6 @@ type nativeInput struct {
 	Sequence        int64                   `json:"sequence"`
 	Force           bool                    `json:"force"`
 	Bundled         bool                    `json:"bundled"`
-	Baibao          bool                    `json:"baibao"`
 	Version         string                  `json:"version"`
 	Since           string                  `json:"since"`
 	Account         json.RawMessage         `json:"account"`
@@ -99,8 +99,6 @@ type nativeInput struct {
 	File            string                  `json:"file"`
 	URL             string                  `json:"url"`
 	Token           string                  `json:"token"`
-	RemoveAds       bool                    `json:"removeAds"`
-	PrebufferMB     int                     `json:"prebufferMB"`
 }
 
 type nativeCatalogResult struct {
@@ -117,8 +115,10 @@ type nativePlan struct {
 	ExpiresAt       int64             `json:"expiresAt,omitempty"`
 	PrefetchedBytes int64             `json:"prefetchedBytes,omitempty"`
 	DanmakuID       string            `json:"danmakuId,omitempty"`
+	DanmakuLocal    bool              `json:"danmakuLocal,omitempty"`
 	Local           bool              `json:"local"`
 	URL             string            `json:"url"`
+	DecryptedURL    string            `json:"decryptedUrl,omitempty"`
 	Headers         map[string]string `json:"headers"`
 	Key             string            `json:"decryptionKey,omitempty"`
 	Quality         int               `json:"quality"`
@@ -141,6 +141,7 @@ type nativeEngine struct {
 	cacheDirectory      string
 	defaultDownloads    string
 	mu                  sync.Mutex
+	installIDMu         sync.Mutex
 	catalogs            map[string][]LibraryDrama
 	catalogStates       map[string]nativeCatalogState
 	categoryOptions     map[string][]Category
@@ -349,6 +350,8 @@ func nativeDispatch(input nativeInput) (any, error) {
 	duration := 60 * time.Second
 	if input.Action == "moveDownloads" || input.Action == "deleteAllData" {
 		duration = 10 * time.Minute
+	} else if input.Action == "cacheDownloadDanmaku" {
+		duration = 2 * time.Minute
 	} else if input.Action == "danmaku" {
 		duration = 10 * time.Second
 	} else if input.Action == "preload" {
@@ -365,6 +368,14 @@ func nativeDispatch(input nativeInput) (any, error) {
 		ctx = work
 	}
 	switch input.Action {
+	case "recordVideoDiagnostic":
+		if engine.downloader == nil || engine.downloader.diagnostics == nil {
+			return true, nil
+		}
+		message := Truncate(redactErrorString(input.Message), 4096)
+		return true, engine.downloader.diagnostics.write(diagnosticEvent{
+			Event: "video.decoder", Level: "info", Message: message,
+		})
 	case "updateSystemProxy":
 		return true, engine.updateSystemProxy(input.SystemProxy)
 	case "resourceSettings":
@@ -389,14 +400,14 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return map[string]any{"items": items}, err
 	case "moduleIndex":
 		return engine.moduleStore(ctx)
-	case "baibaoIndex":
-		return engine.baibaoStore(ctx)
 	case "prepareModule":
-		return engine.prepareModule(ctx, input.File, input.URL, input.Source, input.Bundled, input.Baibao)
+		return engine.prepareModule(ctx, input.File, input.URL, input.Source, input.Bundled)
 	case "installModule":
 		return engine.installModule(input.Token)
 	case "uninstallModule":
 		return engine.uninstallModule(input.Source)
+	case "updateBundledModules":
+		return engine.updateBundledModules(ctx)
 	case "sourceDevices":
 		return engine.sourceDevices(ctx, nativeActionSource(input), input.Command == "register")
 	case "soraniAccount", "sourceAccount":
@@ -421,6 +432,9 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return map[string]string{"directory": root}, nil
 	case "storage":
 		return engine.storage()
+	case "installId":
+		id, err := engine.installID()
+		return map[string]string{"id": id}, err
 	case "cache":
 		return map[string]int64{"bytes": engine.cacheBytes()}, nil
 	case "clearCache":
@@ -444,9 +458,14 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "beginConversion":
 		return engine.downloads.beginConversion(input.JobID)
 	case "finishConversion":
-		return true, engine.downloads.finishConversion(input.JobID, input.Command)
+		return true, engine.downloads.finishConversion(input.JobID, input.Command, input.DurationMS)
+	case "cacheDownloadDanmaku":
+		return engine.cacheDownloadDanmaku(ctx, input.JobID, input.DurationMS)
 	case "localPlayback":
 		plan, _, err := engine.downloads.localPlan(input.Drama.ID, input.Index)
+		if err == nil {
+			plan = engine.attachLocalPlayback(ctx, plan, input.Drama.ID, input.Index)
+		}
 		return plan, err
 	case "catalog":
 		return engine.nativeCatalog(ctx, input)
@@ -470,6 +489,8 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.nativeMetadata(ctx, input.Drama)
 	case "followCheck":
 		return engine.nativeFollowCheck(ctx, input.Drama)
+	case "followSeasons":
+		return engine.nativeFollowSeasons(ctx, input.Drama)
 	case "resolve", "fallback":
 		playback, finish, err := engine.nativeBeginPlayback(ctx, input.Sequence)
 		if err != nil {
@@ -486,8 +507,6 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "release":
 		engine.nativeReleasePlayback(input.Session)
 		return true, nil
-	case "pipStream":
-		return engine.nativePipStream(ctx, input)
 	case "cast":
 		return engine.nativeCast(ctx, input)
 	case "checkUpdate":
@@ -654,12 +673,11 @@ func (engine *nativeEngine) nativeResolve(ctx context.Context, input nativeInput
 	}
 	if !input.Force && engine.downloads != nil {
 		if plan, found, err := engine.downloads.localPlan(input.Drama.ID, input.Index); found || err != nil {
+			if err == nil {
+				plan = engine.attachLocalPlayback(ctx, plan, input.Drama.ID, input.Index)
+			}
 			return plan, err
 		}
-	}
-	// 将「去除片源插播广告」开关同步到流服务，供 m3u8 改写阶段使用。
-	if stream, err := engine.streamServer(); err == nil {
-		stream.setRemoveAds(input.RemoveAds)
 	}
 	task := Task{DramaID: input.Drama.ID, DramaTitle: input.Drama.Title, Chapter: input.Chapter, Index: input.Index}
 	media, err := engine.downloader.resolveProviderMedia(ctx, task)

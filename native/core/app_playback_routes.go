@@ -11,6 +11,8 @@ import (
 
 type nativePlaybackChoice struct {
 	source        string
+	danmakuID     string
+	danmakuFile   string
 	danmakuSource string
 	danmakuSeries string
 	danmakuVideo  string
@@ -101,8 +103,23 @@ func (engine *nativeEngine) nativeOpenPlayback(ctx context.Context, choice nativ
 	if err != nil {
 		return nativePlan{}, err
 	}
+	if err := stream.ensureLoopback(ctx); err != nil {
+		return nativePlan{}, err
+	}
 	plan.URL, choice.streamSession = stream.nativeOpen(choice.source, media)
+	if len(media.CENCKey) > 0 {
+		plan.DecryptedURL = plan.URL + "?decrypt=1"
+	}
 	choice.created = time.Now()
+	engine.registerPlayback(plan.Session, choice, stream)
+	if err := ctx.Err(); err != nil {
+		engine.nativeReleasePlayback(plan.Session)
+		return nativePlan{}, err
+	}
+	return plan, nil
+}
+
+func (engine *nativeEngine) registerPlayback(session string, choice nativePlaybackChoice, stream *nativeStreamServer) {
 	engine.mu.Lock()
 	if engine.playbacks == nil {
 		engine.playbacks = map[string]nativePlaybackChoice{}
@@ -124,16 +141,114 @@ func (engine *nativeEngine) nativeOpenPlayback(ctx context.Context, choice nativ
 		expired = append(expired, engine.playbacks[oldest].streamSession)
 		delete(engine.playbacks, oldest)
 	}
-	engine.playbacks[plan.Session] = choice
+	engine.playbacks[session] = choice
+	activeStream := stream
+	if activeStream == nil {
+		activeStream = engine.stream
+	}
 	engine.mu.Unlock()
-	for _, token := range expired {
-		stream.nativeRelease(token)
+	if activeStream != nil {
+		for _, token := range expired {
+			if token != "" {
+				activeStream.nativeRelease(token)
+			}
+		}
 	}
-	if err := ctx.Err(); err != nil {
-		engine.nativeReleasePlayback(plan.Session)
-		return nativePlan{}, err
+}
+
+func (engine *nativeEngine) attachLocalDecryptedStream(ctx context.Context, plan nativePlan) nativePlan {
+	if !plan.Local || plan.Key == "" || plan.URL == "" {
+		return plan
 	}
-	return plan, nil
+	key, err := hex.DecodeString(plan.Key)
+	if err != nil || len(key) == 0 {
+		return plan
+	}
+	stream, err := engine.streamServer()
+	if err != nil {
+		return plan
+	}
+	if err := stream.ensureLoopback(ctx); err != nil {
+		return plan
+	}
+	decryptedURL, streamSession := stream.nativeOpenLocalCENC(plan.URL, key)
+	plan.DecryptedURL = decryptedURL
+	plan.Session = streamSession
+	engine.registerPlayback(plan.Session, nativePlaybackChoice{
+		streamSession: streamSession,
+		created:       time.Now(),
+	}, stream)
+	return plan
+}
+
+func (engine *nativeEngine) attachLocalPlayback(ctx context.Context, plan nativePlan, dramaID string, index int) nativePlan {
+	plan = engine.attachLocalDecryptedStream(ctx, plan)
+	if !plan.Local || engine.downloads == nil {
+		return plan
+	}
+	record, file, ok := engine.downloads.recordSnapshot(dramaID, index)
+	if !ok {
+		return plan
+	}
+	cached, hasOffline := readOfflineDanmaku(file)
+	var danmakuSource, danmakuSeries, danmakuVideo string
+	if engine.downloader != nil {
+		if p, found := engine.downloader.provider(record.Drama.Source); found {
+			if dm, supported := providerAs[DanmakuProvider](p); supported {
+				task := Task{
+					DramaID:    record.Drama.ID,
+					DramaTitle: record.Drama.Title,
+					Chapter:    record.Chapter,
+					Index:      record.Index,
+				}
+				if series, video, valid := dm.DanmakuIDs(task); valid {
+					danmakuSource, danmakuSeries, danmakuVideo = p.Descriptor().ID, series, video
+				}
+			}
+		}
+	}
+	danmakuID := danmakuVideo
+	if danmakuID == "" && hasOffline {
+		danmakuID = cached.EpisodeID
+	}
+	if danmakuID == "" {
+		return plan
+	}
+	localFile := ""
+	if hasOffline {
+		localFile = file
+	}
+	if plan.Session != "" {
+		engine.mu.Lock()
+		if choice, exists := engine.playbacks[plan.Session]; exists {
+			choice.source = record.Drama.Source
+			choice.danmakuID = danmakuID
+			choice.danmakuFile = localFile
+			choice.danmakuSource = danmakuSource
+			choice.danmakuSeries = danmakuSeries
+			choice.danmakuVideo = danmakuVideo
+			engine.playbacks[plan.Session] = choice
+		}
+		engine.mu.Unlock()
+	} else {
+		tokenBytes := make([]byte, 24)
+		if _, err := rand.Read(tokenBytes); err != nil {
+			return plan
+		}
+		plan.Session = hex.EncodeToString(tokenBytes)
+		engine.registerPlayback(plan.Session, nativePlaybackChoice{
+			source:        record.Drama.Source,
+			danmakuID:     danmakuID,
+			danmakuFile:   localFile,
+			danmakuSource: danmakuSource,
+			danmakuSeries: danmakuSeries,
+			danmakuVideo:  danmakuVideo,
+			created:       time.Now(),
+		}, nil)
+	}
+	plan.DanmakuID = danmakuID
+	plan.DanmakuLocal = hasOffline
+	return plan
 }
 
 func (engine *nativeEngine) nativeNextPlayback(ctx context.Context, session string) (nativePlan, error) {
@@ -156,39 +271,4 @@ func (engine *nativeEngine) nativeReleasePlayback(session string) {
 	if exists && stream != nil && choice.streamSession != "" {
 		stream.nativeRelease(choice.streamSession)
 	}
-}
-
-// nativePipStream 为 iOS 系统画中画准备一个独立、已解密的本地流地址。
-// 普通播放时 libmpv 依赖 decryption_key 参数自行解密，但画中画的 AVPlayer
-// 无法解密，因此需要流服务器输出解密后的 mp4（复用投屏的解密路径）。
-func (engine *nativeEngine) nativePipStream(ctx context.Context, input nativeInput) (nativePlan, error) {
-	engine.mu.Lock()
-	choice, exists := engine.playbacks[input.Session]
-	engine.mu.Unlock()
-	if !exists {
-		return nativePlan{}, errors.New("播放会话已失效，请重新播放后再试画中画")
-	}
-	if choice.index < 0 || choice.index >= len(choice.media) {
-		return nativePlan{}, errors.New("当前播放线路无效")
-	}
-	media := choice.media[choice.index]
-	if !IsProviderHTTPMediaURL(media.URL) {
-		return nativePlan{}, errors.New("站源未返回有效的播放地址")
-	}
-	stream, err := engine.streamServer()
-	if err != nil {
-		return nativePlan{}, err
-	}
-	url, token := stream.nativeOpen(choice.source, media)
-	if len(media.CENCKey) > 0 {
-		if err := stream.nativeDecrypt(ctx, token, media); err != nil {
-			stream.nativeRelease(token)
-			return nativePlan{}, err
-		}
-	}
-	return nativePlan{
-		URL:     url,
-		Headers: map[string]string{"User-Agent": UserAgent, "Referer": media.Referer},
-		Session: token,
-	}, nil
 }

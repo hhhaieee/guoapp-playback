@@ -3,6 +3,7 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
+import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../cover_loader.dart';
 import '../../models.dart';
@@ -42,7 +43,6 @@ class DramaCover extends StatelessWidget {
     this.radius = 12,
     this.details = true,
     this.rank,
-    this.heroScope,
     this.showScore = false,
     this.exploreBlur = false,
   });
@@ -52,7 +52,6 @@ class DramaCover extends StatelessWidget {
   final bool exploreBlur;
   final bool showScore;
   final int? rank;
-  final String? heroScope;
   static const imagesDisabled = bool.fromEnvironment('DISABLE_REMOTE_IMAGES');
 
   @override
@@ -81,28 +80,16 @@ class DramaCover extends StatelessWidget {
           ),
       ],
     );
-    // Always build the same wrapper so the CoverImage state is kept when the
-    // hero condition flips; HeroMode just turns the flight on or off.
-    final heroEnabled = heroScope != null && drama.id.isNotEmpty;
     final blurred =
         CoverBlurScope.of(context)?.blurs(drama, explore: exploreBlur) ?? false;
-    image = HeroMode(
-      enabled: heroEnabled,
-      child: Hero(
-        tag: coverHeroTag(drama.id, heroScope ?? ''),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(radius),
-          child: ImageFiltered(
-            enabled: blurred,
-            imageFilter: ImageFilter.blur(
-              sigmaX: 16,
-              sigmaY: 16,
-              tileMode: TileMode.clamp,
-            ),
-            child: image,
-          ),
-        ),
+    image = ImageFiltered(
+      enabled: blurred,
+      imageFilter: ImageFilter.blur(
+        sigmaX: 16,
+        sigmaY: 16,
+        tileMode: TileMode.clamp,
       ),
+      child: image,
     );
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
@@ -127,7 +114,9 @@ class DramaCover extends StatelessWidget {
               left: 9,
               bottom: 9,
               child: Text(
-                drama.badge.isNotEmpty ? drama.badge : '共 ${drama.episodes} 集',
+                drama.badge.isNotEmpty
+                    ? drama.badge
+                    : tr('共 {0} 集', [drama.episodes]),
                 style: const TextStyle(color: Colors.white, fontSize: 12),
               ),
             ),
@@ -318,7 +307,7 @@ class _CoverImageState extends State<CoverImage> {
     if (!widget.retryable) return widget.placeholder;
     return Center(
       child: IconButton(
-        tooltip: '重试海报',
+        tooltip: tr('重试海报'),
         onPressed: () => _retry(path),
         icon: Icon(
           Icons.refresh_rounded,

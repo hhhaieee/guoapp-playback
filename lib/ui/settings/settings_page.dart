@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../resource_settings_editor.dart';
 import '../app_scope.dart';
@@ -38,119 +39,6 @@ void openUsers(BuildContext context, LocalStore store) => openPage<void>(
 
 Future<void> openProxySettings(BuildContext context, LocalStore store) =>
     openPage<void>(context, (_) => _ProxySettingsPage(store: store));
-
-/// 打开单个设置组（供「我的」页面各入口使用）。
-Future<void> openSettingsGroup(
-  BuildContext context,
-  LocalStore store,
-  SettingsGroup group,
-) => openPage<void>(context, (_) => _SettingsGroupPage(store: store, group: group));
-
-/// 打开「下载与存储」设置（下载设置 + 存储两个分组）。
-Future<void> openDownloadSettings(BuildContext context, LocalStore store) =>
-    openPage<void>(context, (_) => _DownloadsSettingsPage(store: store));
-
-class _SettingsGroupPage extends StatefulWidget {
-  const _SettingsGroupPage({required this.store, required this.group});
-  final LocalStore store;
-  final SettingsGroup group;
-
-  @override
-  State<_SettingsGroupPage> createState() => _SettingsGroupPageState();
-}
-
-class _SettingsGroupPageState extends State<_SettingsGroupPage> {
-  ResourceSettingsEditor? _editor;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _editor ??= ResourceSettingsEditor(
-      AppScope.of(context).repository,
-      widget.store,
-    )..load();
-  }
-
-  @override
-  void dispose() {
-    _editor?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.group.label)),
-    body: ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      children: [
-        SettingsSection(
-          group: widget.group,
-          store: widget.store,
-          editor: _editor!,
-          open: (title, body) => _openFullPage(context, title, body),
-        ),
-      ],
-    ),
-  );
-}
-
-class _DownloadsSettingsPage extends StatefulWidget {
-  const _DownloadsSettingsPage({required this.store});
-  final LocalStore store;
-
-  @override
-  State<_DownloadsSettingsPage> createState() => _DownloadsSettingsPageState();
-}
-
-class _DownloadsSettingsPageState extends State<_DownloadsSettingsPage> {
-  ResourceSettingsEditor? _editor;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _editor ??= ResourceSettingsEditor(
-      AppScope.of(context).repository,
-      widget.store,
-    )..load();
-  }
-
-  @override
-  void dispose() {
-    _editor?.dispose();
-    super.dispose();
-  }
-
-  Widget _section(SettingsGroup group) => ListView(
-    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-    children: [
-      SettingsSection(
-        group: group,
-        store: widget.store,
-        editor: _editor!,
-        open: (title, body) => _openFullPage(context, title, body),
-      ),
-    ],
-  );
-
-  @override
-  Widget build(BuildContext context) => DefaultTabController(
-    length: 2,
-    child: Scaffold(
-      appBar: AppBar(
-        title: const Text('下载与存储'),
-        bottom: const TabBar(
-          tabs: [Tab(text: '下载设置'), Tab(text: '存储')],
-        ),
-      ),
-      body: TabBarView(
-        children: [
-          _section(SettingsGroup.download),
-          _section(SettingsGroup.storage),
-        ],
-      ),
-    ),
-  );
-}
 
 class _ProxySettingsPage extends StatefulWidget {
   const _ProxySettingsPage({required this.store});
@@ -260,20 +148,30 @@ class _SettingsPageState extends State<SettingsPage> {
       SettingsGroup.appearance => [
         themeModes[store.themeMode],
         scope.systemColorAvailable && store.followSystemColor
-            ? '系统取色'
+            ? tr('系统取色')
             : store.themeColor.label,
         displayModes[platformDisplayMode(store.displayMode)],
       ].join(' · '),
-      SettingsGroup.playback => '倍速、清晰度、解码与手势',
-      SettingsGroup.danmaku => '字号、颜色、显示区域与屏蔽词',
+      SettingsGroup.playback => tr('倍速、清晰度、解码与手势'),
+      SettingsGroup.danmaku => tr('字号、颜色、显示区域与屏蔽词'),
+      SettingsGroup.bindings =>
+        Platform.isWindows || Platform.isMacOS
+            ? tr('老板键、播放器键位与鼠标控制')
+            : tr('播放器键位与鼠标控制'),
+      SettingsGroup.slacking =>
+        Platform.isWindows ? tr('老板键开关、小窗贴边隐藏') : tr('老板键开关'),
       SettingsGroup.download =>
-        Platform.isAndroid ? '默认画质、同时下载数量、自动导出' : '默认画质、VIP 集、同时下载数量',
-      SettingsGroup.storage => '下载目录、清理缓存、删除全部数据',
-      SettingsGroup.proxy => '连接方式、代理地址',
-      SettingsGroup.users => '当前：${store.profile.name}',
+        Platform.isAndroid ? tr('默认画质、同时下载数量、自动导出') : tr('默认画质、VIP 集、同时下载数量'),
+      SettingsGroup.storage => tr('下载目录、清理缓存、删除全部数据'),
+      SettingsGroup.backup =>
+        scope.webDavSync?.configured == true
+            ? tr('WebDAV 已配置 · 导出与恢复备份')
+            : tr('WebDAV 云同步、导出与恢复备份'),
+      SettingsGroup.proxy => tr('连接方式、代理地址'),
+      SettingsGroup.users => tr('当前：{0}', [store.profile.name]),
       SettingsGroup.about =>
-        scope.version.isEmpty ? '版本未知' : '版本 ${scope.version}',
-      SettingsGroup.diagnostics => '数据源诊断、播放调试日记、备份与恢复',
+        scope.version.isEmpty ? tr('版本未知') : tr('版本 {0}', [scope.version]),
+      SettingsGroup.diagnostics => tr('播放调试日记'),
     };
   }
 
@@ -283,15 +181,6 @@ class _SettingsPageState extends State<SettingsPage> {
     editor: _editor!,
     open: _open,
   );
-
-  /// 设置页可见的分组：用户、下载、存储已分别移至「我的」页面相应入口。
-  List<SettingsGroup> get _groups => [
-    for (final group in SettingsGroup.values)
-      if (group != SettingsGroup.users &&
-          group != SettingsGroup.download &&
-          group != SettingsGroup.storage)
-        group,
-  ];
 
   void _open(String title, WidgetBuilder body) {
     if (!settingsSplit(context)) {
@@ -366,28 +255,33 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) =>
       settingsSplit(context) ? _split(context) : _phone(context);
 
-  Widget _phone(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('设置')),
-    body: ListenableBuilder(
-      listenable: widget.store,
-      builder: (context, _) => ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        children: [
-          GroupCard(
-            children: [
-              for (final group in _groups)
-                SettingsTile(
-                  icon: group.icon,
-                  title: group.label,
-                  subtitle: _summary(group),
-                  onTap: () => _openGroup(group),
-                ),
-            ],
-          ),
-        ],
+  Widget _phone(BuildContext context) {
+    final scope = AppScope.of(context);
+    final television = scope.television;
+    return Scaffold(
+      appBar: AppBar(title: Text(tr('设置'))),
+      body: ListenableBuilder(
+        listenable: Listenable.merge([widget.store, ?scope.webDavSync]),
+        builder: (context, _) => ListView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          children: [
+            GroupCard(
+              children: [
+                for (final group in SettingsGroup.values)
+                  if (group.visibleFor(television: television))
+                    SettingsTile(
+                      icon: group.icon,
+                      title: group.label,
+                      subtitle: _summary(group),
+                      onTap: () => _openGroup(group),
+                    ),
+              ],
+            ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   void _openGroup(SettingsGroup group) => openPage<void>(
     context,
@@ -464,13 +358,13 @@ class _SettingsPageState extends State<SettingsPage> {
                 if (!television)
                   BarButton(
                     icon: Icons.arrow_back_rounded,
-                    tooltip: '返回',
+                    tooltip: tr('返回'),
                     onPressed: () => Navigator.pop(context),
                   ),
                 Padding(
                   padding: EdgeInsets.only(left: television ? 8 : 0),
                   child: Text(
-                    '设置',
+                    tr('设置'),
                     style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                       fontSize: 22,
                       fontWeight: FontWeight.w800,
@@ -499,19 +393,20 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   List<Widget> _groupItems(bool television) => [
-    for (final group in _groups)
-      Padding(
-        padding: const EdgeInsets.only(top: 4),
-        child: SettingsGroupItem(
-          key: ValueKey('settings-${group.name}'),
-          label: group.label,
-          selected: group == _group,
-          focusNode: _groupFocus[group.index],
-          autofocus: television && group == _group,
-          onTap: () => _select(group),
-          onFocus: television ? () => _select(group) : null,
+    for (final group in SettingsGroup.values)
+      if (group.visibleFor(television: television))
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: SettingsGroupItem(
+            key: ValueKey('settings-${group.name}'),
+            label: group.label,
+            selected: group == _group,
+            focusNode: _groupFocus[group.index],
+            autofocus: television && group == _group,
+            onTap: () => _select(group),
+            onFocus: television ? () => _select(group) : null,
+          ),
         ),
-      ),
   ];
 
   Widget _detail(bool television) {
@@ -647,7 +542,7 @@ class _DetailHeader extends StatelessWidget {
           if (onBack != null)
             BarButton(
               icon: Icons.arrow_back_rounded,
-              tooltip: '返回',
+              tooltip: tr('返回'),
               onPressed: onBack,
             ),
           Expanded(

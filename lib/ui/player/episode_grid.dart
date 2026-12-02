@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
+import '../../app_language.dart';
 import '../../models.dart';
 import '../theme/motion.dart';
 import '../widgets/cover_image.dart';
@@ -217,12 +218,13 @@ class _EpisodeGridState extends State<EpisodeGrid> {
       _gridWidth = constraints.maxWidth;
       _gridHeight = constraints.maxHeight;
       final named = episodesNamed(_episodes);
+      final available = _gridWidth - widget.inset * 2;
       _columns = switch (widget.minCellWidth) {
-        _ when named => 1,
+        null when named => 1,
         null => 5,
         final minimum => max(
           1,
-          ((_gridWidth - widget.inset * 2 + _cellGap) / (minimum + _cellGap))
+          ((available + _cellGap) / ((named ? 280.0 : minimum) + _cellGap))
               .floor(),
         ),
       };
@@ -363,14 +365,12 @@ class _EpisodeCell extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected ?? current,
-      label:
-          '${named ? episode.label : '第 ${episode.number} 集'}'
-          '${episode.vip ? '，VIP' : ''}'
-          '${marker == null
-              ? ''
-              : marker == Icons.check_rounded
-              ? '，已下载'
-              : '，下载中'}',
+      label: [
+        named ? episode.label : tr('第 {0} 集', [episode.number]),
+        if (episode.vip) 'VIP',
+        if (marker != null)
+          marker == Icons.check_rounded ? tr('已下载') : tr('下载中'),
+      ].join(tr('，')),
       excludeSemantics: true,
       child: AnimatedContainer(
         duration: Motion.of(context, Motion.short),

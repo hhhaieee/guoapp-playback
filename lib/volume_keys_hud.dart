@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 /// 实体音量键监听（仅 iOS）。原生监听 AVAudioSession.outputVolume 变化，
@@ -15,6 +16,29 @@ class VolumeKeysHud extends ChangeNotifier {
   static final instance = VolumeKeysHud._();
 
   static const _channel = MethodChannel('duanju/volume');
+
+  OverlayEntry? _entry;
+
+  /// 把音量 HUD 挂到根 Overlay。只需在 App 启动后调用一次，
+  /// 之后 HUD 通过 ChangeNotifier 自绘，无需在 widget 树里嵌 Stack。
+  void attach(BuildContext context) {
+    if (_entry != null) return;
+    final overlay = Overlay.maybeOf(context);
+    if (overlay == null) return;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (_entry != null) return;
+      final entry = OverlayEntry(
+        builder: (_) => VolumeHudOverlay(hud: this),
+      );
+      _entry = entry;
+      overlay.insert(entry);
+    });
+  }
+
+  void detach() {
+    _entry?.remove();
+    _entry = null;
+  }
 
   // 非播放器页：交给 iOS 系统原生 HUD，不自绘、不监听。
   // 播放器页：抑制系统 HUD，按设置用自绘胶囊接管。

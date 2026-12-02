@@ -3,13 +3,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../drama_feed.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../../source_catalog.dart';
 import '../app_scope.dart';
-import '../player/playback_launcher.dart';
+import '../detail/detail_page.dart';
+import '../shell/app_shell.dart';
 import '../theme/motion.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/follow_button.dart';
@@ -109,14 +111,15 @@ class _SearchPageState extends State<SearchPage> {
     });
   }
 
-  void _open(Drama drama) => unawaited(
-    openDrama(context, store: widget.store, drama: drama),
+  void _open(Drama drama) => openPage<void>(
+    context,
+    (_) => DetailPage(store: widget.store, drama: drama),
   );
 
   @override
   Widget build(BuildContext context) {
     final field = SearchField(
-      hint: '在 ${widget.source.name} 中搜索',
+      hint: tr('在 {0} 中搜索', [widget.source.name]),
       controller: _controller,
       focusNode: _focus,
       autofocus: widget.query.isEmpty,
@@ -194,25 +197,22 @@ class _SearchPageState extends State<SearchPage> {
     }
     if (results.items.isEmpty) {
       if (results.loading) {
-        return const StatusView.loading(
-          key: ValueKey('loading'),
-          title: '正在搜索',
-        );
+        return StatusView.loading(key: ValueKey('loading'), title: tr('正在搜索'));
       }
       if (results.error.isNotEmpty) {
         return StatusView(
           key: const ValueKey('error'),
-          title: '搜索失败',
+          title: tr('搜索失败'),
           message: results.error,
           icon: Icons.cloud_off_rounded,
-          action: '重试',
+          action: tr('重试'),
           onAction: () => results.reload(),
         );
       }
       return StatusView(
         key: const ValueKey('empty'),
-        title: '没有找到「$_submitted」',
-        message: '换个关键词试试',
+        title: tr('没有找到「{0}」', [_submitted]),
+        message: tr('换个关键词试试'),
         icon: Icons.search_off_rounded,
       );
     }
@@ -221,38 +221,41 @@ class _SearchPageState extends State<SearchPage> {
         : AppScope.formFactorOf(context) == FormFactor.phone
         ? 16.0
         : 24.0;
-    return LayoutBuilder(
+    return ListenableBuilder(
       key: ValueKey(('results', _submitted)),
-      builder: (context, constraints) => AutoLoadMore(
-        feed: results,
-        child: CustomScrollView(
-          slivers: [
-            SliverPadding(
-              padding: EdgeInsets.fromLTRB(
-                inset,
-                television ? 16 : 8,
-                inset,
-                0,
+      listenable: widget.store,
+      builder: (context, _) => LayoutBuilder(
+        builder: (context, constraints) => AutoLoadMore(
+          feed: results,
+          child: CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                  inset,
+                  television ? 16 : 8,
+                  inset,
+                  0,
+                ),
+                sliver: DramaSliverGrid(
+                  width: constraints.maxWidth - inset * 2,
+                  items: results.items,
+                  watchedOf: (drama) => widget.store.watched(drama.id) != null,
+                  autofocus: television,
+                  onOpen: _open,
+                  onMore: (drama) => quickFollow(context, widget.store, drama),
+                ),
               ),
-              sliver: DramaSliverGrid(
-                width: constraints.maxWidth - inset * 2,
-                items: results.items,
-                autofocus: television,
-                heroScope: 'drama',
-                onOpen: _open,
-                onMore: (drama) => quickFollow(context, widget.store, drama),
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                  inset,
+                  8,
+                  inset,
+                  television ? 27 : 16,
+                ),
+                sliver: SliverToBoxAdapter(child: FeedFooter(feed: results)),
               ),
-            ),
-            SliverPadding(
-              padding: EdgeInsets.fromLTRB(
-                inset,
-                8,
-                inset,
-                television ? 27 : 16,
-              ),
-              sliver: SliverToBoxAdapter(child: FeedFooter(feed: results)),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -270,8 +273,8 @@ class _SearchPageState extends State<SearchPage> {
     if (recent.isEmpty) {
       return StatusView(
         key: const ValueKey('empty'),
-        title: '在 ${widget.source.name} 中搜索',
-        message: '输入剧名或关键词',
+        title: tr('在 {0} 中搜索', [widget.source.name]),
+        message: tr('输入剧名或关键词'),
         icon: Icons.search_rounded,
       );
     }
@@ -286,7 +289,7 @@ class _SearchPageState extends State<SearchPage> {
           children: [
             Expanded(
               child: Text(
-                '最近搜索',
+                tr('最近搜索'),
                 style: theme.textTheme.titleSmall?.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
@@ -298,7 +301,7 @@ class _SearchPageState extends State<SearchPage> {
                 onPressed: () => widget.store.clearRecentSearches().catchError(
                   (Object _) {},
                 ),
-                child: const Text('清空'),
+                child: Text(tr('清空')),
               ),
             ),
           ],
