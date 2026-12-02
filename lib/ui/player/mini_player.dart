@@ -14,6 +14,7 @@ import 'player_surface.dart';
 import 'player_video.dart';
 
 bool playerVisible(AppLifecycleState? state) =>
+    state == null ||
     state == AppLifecycleState.resumed ||
     state == AppLifecycleState.inactive ||
     PictureInPicture.instance.active;

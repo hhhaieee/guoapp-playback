@@ -632,6 +632,9 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void _stop() {
+    DiaryService.add(
+      '[Diag/S] ★_stop() 暂停 pos=${player.state.position} foreground=$_foreground visible=$_visible pip=$_pipActive\n${StackTrace.current}',
+    );
     _playIntent = false;
     endBoost();
     unawaited(player.pause());
@@ -1202,12 +1205,11 @@ class PlaybackSession extends ChangeNotifier {
   void togglePlayback() {
     if (!_usable || !ready) return;
     endBoost();
-    // 【竞态根因】绝不能用 player.state.playing 翻转：画中画/控制中心会在
-    // 同一毫秒连发 pause→seek→play，mpv 的 playing 是异步的，每次都读到旧值，
-    // 翻转错乱 → _playIntent 被错误置 false → 播放器/控制中心显示暂停。
-    // _playIntent 是同步维护的意图真相源（paused 即 !_playIntent），翻它才对，
-    // 随后按它幂等设置 player，连发多少次都不会错乱。
-    _playIntent = !_playIntent;
+    // 对齐上游：以 mpv 的实际播放态翻转。系统画中画在停止/恢复时会基于
+    // pictureInPictureControllerIsPlaybackPaused(!playing) 回发 toggle，
+    // 此时 player.state.playing 才是与系统小窗一致的真相源。翻 _playIntent
+    // 会在 PiP 返回瞬间与 mpv 实际态不同步，把状态翻反（返回后▶+画面卡住）。
+    _playIntent = !player.state.playing;
     _health.reset();
     if (_playIntent) {
       _cancelStandbyIdle();
@@ -1624,6 +1626,7 @@ class PlaybackSession extends ChangeNotifier {
     _health.reset();
     _sync();
     if (!foreground) {
+      DiaryService.add('[Diag/S] ★setForeground(false)触发暂停 visible=$visible\n${StackTrace.current}');
       endBoost();
       _playIntent = false;
       _pausedSince = DateTime.now();
@@ -1671,6 +1674,7 @@ class PlaybackSession extends ChangeNotifier {
 
   /// 画中画返回时「小窗已暂停」→ 显式保持暂停（幂等）。
   void pauseFromPictureInPicture() {
+    DiaryService.add('[Diag/S] ★pauseFromPictureInPicture pos=${player.state.position}');
     if (!_usable || !ready) return;
     _playIntent = false;
     _pausedSince = DateTime.now();
