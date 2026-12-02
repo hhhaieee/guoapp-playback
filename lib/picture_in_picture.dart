@@ -8,17 +8,9 @@ import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app_device.dart';
-import 'diary_service.dart';
 import 'window_on_top.dart';
 
 typedef MiniWindowFrame = ({double left, double top, double extent});
-
-/// 系统画中画发出的操作。[seconds] 仅 seek 动作携带（快进为正、快退为负）。
-typedef PictureInPictureAction = void Function(String action, [double? seconds]);
-
-/// 画中画返回全屏回调。[playing] 为小窗里最后的播放状态，供 Dart 决定继续播放
-/// 还是保持暂停。
-typedef PictureInPictureRestore = void Function(bool playing);
 
 const desktopMinimumSize = Size(960, 640);
 const _miniExtent = 480.0;
@@ -53,8 +45,7 @@ class PictureInPicture extends ChangeNotifier {
   bool get _system => _ios || defaultTargetPlatform == TargetPlatform.android;
   MethodChannel get _channel => _ios ? _iosChannel : AppDevice.channel;
 
-  PictureInPictureAction? onAction;
-  PictureInPictureRestore? onRestore;
+  void Function(String action)? onAction;
   bool _supported = false;
   bool _iosPossible = false;
   bool _active = false;
@@ -64,8 +55,7 @@ class PictureInPicture extends ChangeNotifier {
   double? _windowRatio;
   Timer? _timer;
   Map<String, Object>? _sent;
-  ({Player player, bool playing, bool autoEnter, double duration, double position})? _iosSent;
-  ({double duration, double position, bool playing})? _iosDiagSent;
+  ({Player player, bool playing, bool autoEnter})? _iosSent;
   int _iosUpdate = 0;
   ({Rect bounds, bool maximized, bool fullScreen})? _macRestore;
 
@@ -115,24 +105,10 @@ class PictureInPicture extends ChangeNotifier {
         if (_iosPossible == possible) return;
         _iosPossible = possible;
         notifyListeners();
-      case 'pipDiag':
-        // 诊断版：Swift 侧事件经此回写 App 日记（Swift 的 NSLog 不会进用户可复制的日记）。
-        if (arguments is String) DiaryService.add(arguments);
       case 'pictureInPictureAction':
-        if (arguments is Map && arguments['action'] is String) {
-          // play/pause/toggle 不带 seconds；seek 才带。
-          final action = arguments['action'] as String;
-          final seconds = arguments['seconds'];
-          DiaryService.add('[PiP/D] ★收到action=$action seconds=$seconds');
-          onAction?.call(
-            action,
-            seconds is num ? seconds.toDouble() : null,
-          );
+        if (arguments case {'action': final String action}) {
+          onAction?.call(action);
         }
-      case 'pictureInPictureRestore':
-        final restorePlaying = arguments is Map && arguments['playing'] == true;
-        DiaryService.add('[PiP/D] ★收到restore playing=$restorePlaying');
-        onRestore?.call(restorePlaying);
     }
   }
 
@@ -174,8 +150,6 @@ class PictureInPicture extends ChangeNotifier {
     required bool hasNext,
     required bool autoEnter,
     Player? iosPlayer,
-    Duration duration = Duration.zero,
-    Duration position = Duration.zero,
   }) {
     if (!_system || !_supported) return;
     if (_ios) {
@@ -183,40 +157,10 @@ class PictureInPicture extends ChangeNotifier {
         clear();
         return;
       }
-      // duration/position 取整到 0.5 秒，避免频繁微小变化触发重复的原生调用。
-      // position 是 Swift 画中画时间轴的真实基准，必须随 seek 及时回传。
-      final durationSeconds = (duration.inMilliseconds / 500).round() / 2;
-      final positionSeconds = (position.inMilliseconds / 500).round() / 2;
-      final next = (
-        player: iosPlayer,
-        playing: playing,
-        autoEnter: autoEnter,
-        duration: durationSeconds,
-        position: positionSeconds,
-      );
+      final next = (player: iosPlayer, playing: playing, autoEnter: autoEnter);
       if (_iosSent == next) return;
       _iosSent = next;
-      // 诊断版：仅在 seek 类大跳变或时长变化时记，避免每 0.5 秒刷屏。
-      final prev = _iosDiagSent;
-      if (prev == null ||
-          (durationSeconds - prev.duration).abs() >= 0.5 ||
-          (positionSeconds - prev.position).abs() >= 3 ||
-          playing != prev.playing) {
-        DiaryService.add(
-          '[PiP/D] 喂给SW duration=$durationSeconds position=$positionSeconds playing=$playing autoEnter=$autoEnter',
-        );
-      }
-      _iosDiagSent = (
-        duration: durationSeconds,
-        position: positionSeconds,
-        playing: playing,
-      );
-      unawaited(
-        _updateIOS(
-          iosPlayer, playing, autoEnter, durationSeconds, positionSeconds,
-          ++_iosUpdate,
-        ),
-      );
+      unawaited(_updateIOS(iosPlayer, playing, autoEnter, ++_iosUpdate));
       return;
     }
     final next = <String, Object>{
@@ -239,8 +183,6 @@ class PictureInPicture extends ChangeNotifier {
     Player player,
     bool playing,
     bool autoEnter,
-    double duration,
-    double position,
     int revision,
   ) async {
     try {
@@ -250,8 +192,6 @@ class PictureInPicture extends ChangeNotifier {
         'handle': handle,
         'playing': playing,
         'autoEnter': autoEnter,
-        'duration': duration,
-        'position': position,
       });
     } catch (_) {}
   }

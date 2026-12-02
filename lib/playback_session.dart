@@ -294,9 +294,6 @@ class PlaybackSession extends ChangeNotifier {
   Timer? _standbyIdleTimer;
   Timer? _resumeTimer;
   Timer? _seekWatchdog;
-  // 画中画返回守护：restore 后短时周期检查，用幂等 resume 对抗把播放态
-  // 翻成暂停的滞后事件（seek watchdog 重开、toggle 竞态等）。
-  Timer? _pipRestoreGuardTimer;
   DateTime? _pausedSince;
   DateTime? _sleepAt;
   int _sleepMinutes = 0;
@@ -317,18 +314,6 @@ class PlaybackSession extends ChangeNotifier {
   bool _foreground = true;
   bool _visible = true;
   bool _playIntent = true;
-  // 系统画中画激活标志。PiP 期间后台播放被互斥关闭，但控制中心/线控/
-  // 画中画自身的「上一集/下一集」命令仍必须发布，否则选集面板切季、
-  // 切集指令到不了 Dart。由播放器页面在画中画状态变化时更新。
-  bool _pipActive = false;
-  // 画中画返回全屏恢复保护（见 beginPipRestore / setForeground）：
-  // restore 事件后 App 从后台回前台，lifecycle 滞后，各播放器页面会用
-  // stale lifecycle 调 setForeground(false) 把刚恢复的播放又暂停。
-  bool _pipRestorePending = false;
-  bool _pipRestorePlaying = false;
-  DateTime? _pipRestoreGuardUntil;
-  // 画中画返回期间强制 vid=auto，避免被 _videoHidden 写成 no 后画面卡住。
-  bool _pipRestoringVideo = false;
   bool _pendingError = false;
   bool _boosting = false;
   bool _boostLocked = false;
@@ -504,17 +489,17 @@ class PlaybackSession extends ChangeNotifier {
   void _syncMedia() {
     if (_closed) return;
     final controls = MediaControls.instance;
-    // 画中画激活时后台播放被互斥关闭，但仍需保留媒体控制：控制中心/线控/
-    // 画中画自身的上一集/下一集/换季命令必须由本 App 接收，否则切集指令
-    // 到不了 Dart。
-    final keepControls = _pipActive || (_backgroundPlayback && _engaged);
-    if (!keepControls || !_engaged || !_usable || store.locked) {
+    if (!_engaged || !_usable || store.locked) {
       controls.release(this);
       return;
     }
-    if (!_playIntent && !_pipActive && !controls.owns(this)) return;
+    if (!_playIntent && !controls.owns(this)) return;
     final state = player.state;
     final playing = _playIntent && state.playing;
+    if (!_backgroundPlayback) {
+      controls.track(this, playing, _mediaCommand);
+      return;
+    }
     final opened = ready && _openedIndex == _index;
     controls.update(
       this,
@@ -522,8 +507,8 @@ class PlaybackSession extends ChangeNotifier {
         title: detail.drama.title,
         subtitle: episode.title,
         artwork: repository.knownCover(detail.drama) ?? '',
-        active: _pipActive || (_playIntent && _error == null),
-        playing: _pipActive || playing,
+        active: _playIntent && _error == null,
+        playing: playing,
         position: opened ? state.position : Duration.zero,
         duration: opened ? state.duration : Duration.zero,
         rate: state.rate,
@@ -532,14 +517,6 @@ class PlaybackSession extends ChangeNotifier {
       ),
       _mediaCommand,
     );
-  }
-
-  /// 由播放器页面在画中画启动/结束时调用。画中画期间强制保留系统媒体控制，
-  /// 让切集/换季命令能送达（后台播放此时被互斥关闭）。
-  void setPipActive(bool active) {
-    if (_closed || _pipActive == active) return;
-    _pipActive = active;
-    _syncMedia();
   }
 
   void _mediaCommand(MediaCommand command, Duration? position) {
@@ -1709,9 +1686,6 @@ class PlaybackSession extends ChangeNotifier {
   void setLocked(bool locked) {
     if (_locked == locked) return;
     _locked = locked;
-    // 暂停状态下点播放器「锁屏」按钮 → 联动解除暂停、开始播放。
-    // 这是用户主动触发的联动，与 iOS 系统锁屏 / 切后台的生命周期无关。
-    if (locked && !_playIntent && _usable && ready) _resume();
     _notify();
   }
 
@@ -1880,37 +1854,7 @@ class PlaybackSession extends ChangeNotifier {
 
   void setForeground(bool visible) {
     if (_closed) return;
-    // 画中画返回恢复保护：期间忽略后到的「不可见」，直到 App 真正回前台。
-    if (_pipRestorePending) {
-      final expired = _pipRestoreGuardUntil != null &&
-          DateTime.now().isAfter(_pipRestoreGuardUntil!);
-      if (expired) {
-        _pipRestorePending = false;
-        _pipRestoreGuardUntil = null;
-      } else if (!visible) {
-        DiaryService.add('[Play] PiP恢复保护：忽略滞后不可见 visible=false');
-        return;
-      } else {
-        _pipRestorePending = false;
-        _pipRestoreGuardUntil = null;
-        DiaryService.add('[Play] PiP恢复保护：回前台按小窗状态 playing=$_pipRestorePlaying');
-        // App 真正回前台：再强制恢复一次视频输出，确保边沿异常时 vid 也一定是
-        // auto（画面不卡）。然后按小窗最后状态对齐播放/暂停（幂等）。
-        _restoreVideoOutput();
-        if (_pipRestorePlaying) {
-          resumeFromPictureInPicture();
-        } else {
-          pauseFromPictureInPicture();
-        }
-      }
-    }
-    final wasVisible = _visible;
     _setVisible(visible);
-    // 播放器处于锁屏（画面锁定）状态时离开 App，返回后自动解锁。
-    // 用「不可见 → 可见」的边沿触发，避免前台生命周期抖动（如弹系统面板）
-    // 误解锁。setLocked(false) 只更新锁定态、不会触发播放，故不影响
-    // 「暂停后离开返回仍保持暂停」。
-    if (visible && !wasVisible && _locked) setLocked(false);
     final foreground = visible || _backgroundPlayback;
     if (_foreground == foreground) return;
     DiaryService.add(foreground ? '[Play] 应用回到前台' : '[Play] 应用不可见，暂停播放');
@@ -1935,106 +1879,6 @@ class PlaybackSession extends ChangeNotifier {
     }
   }
 
-  /// 显式恢复播放（幂等）。不再用 togglePlayback 的「翻转」语义，
-  /// 避免锁屏解锁恢复时因播放态竞态导致实际被暂停。
-  void _resume() {
-    if (_closed) return;
-    // 先同步立起播放意图，即使此刻 player 尚未 ready（画中画返回全屏瞬间
-    // 极常见：PiP 期间帧不送 Flutter，返回时 player 常在重建/加载中）。
-    // 若因 !ready 提前 return 而没立意图，_playIntent 会停留在切后台时被
-    // setForeground(false) 置成的 false：按钮显示▶播放键，且 beginPipRestore
-    // 的守护定时器因依赖 `_playIntent` 为 true 永不续播 → 永久暂停卡住。
-    _playIntent = true;
-    if (!_usable || !ready) return;
-    endBoost();
-    _health.reset();
-    _cancelStandbyIdle();
-    final paused = _takePausedSeconds();
-    if (paused >= 5) DiaryService.add('[Play] 恢复播放，已暂停 $paused 秒');
-    if (!local && paused >= 5) _armResumeWatchdog();
-    _holdNetworkSpeed();
-    if (player.state.completed) {
-      unawaited(play(_index));
-      return;
-    }
-    // 先激活媒体控制与 AVAudioSession，再开始播放，确保锁屏后能后台继续出声。
-    _syncMedia();
-    if (!player.state.playing) unawaited(player.play());
-    _syncDanmaku();
-    _notify();
-  }
-
-  /// 强制恢复 mpv 视频输出(vid=auto)。画中画返回时 App 可能滞后在后台，
-  /// _videoHidden 会把 vid 设成 no；若只靠 _setVisible 的边沿恢复，边沿一旦
-  /// 被 PiP restore 保护吞掉，vid 就永久停在 no，表现为「播放/字幕正常但
-  /// 视频画面卡住，切回画中画也卡住」。这里主动、无条件写回，不依赖边沿。
-  void _restoreVideoOutput() {
-    if (!Platform.isIOS) return;
-    _pipRestoringVideo = true;
-    for (final target in [_player, ?_standby]) {
-      final platform = target.platform;
-      if (platform is! NativePlayer) continue;
-      DiaryService.add('[Play] 画中画返回：强制恢复 vid=auto');
-      unawaited(
-        platform.setProperty('vid', 'auto').catchError((Object _) {}),
-      );
-    }
-  }
-
-  /// 画中画点「返回全屏」时开启恢复保护。restore 事件后 App 从后台回前台，
-  /// lifecycle 滞后在 hidden/inactive，而 PiP 已退出，各播放器页面各自的
-  /// didChangeAppLifecycleState 会据此调 setForeground(false)，把 [_pipRestored]
-  /// 刚按小窗状态恢复好的播放又暂停。保护直到 App 真正 setForeground(true)
-  /// 才解除，用事件边沿而非短时间窗，覆盖所有播放器页面。6 秒超时兜底。
-  void beginPipRestore(bool playing) {
-    _pipRestorePending = true;
-    _pipRestorePlaying = playing;
-    _pipRestoreGuardUntil = DateTime.now().add(const Duration(seconds: 6));
-    // 立刻恢复视频输出：不等 _setVisible 边沿（它可能被恢复保护吞掉）。
-    _restoreVideoOutput();
-    _pipRestoreGuardTimer?.cancel();
-    // 守护期每 1 秒检查一次：用户明确要播（_playIntent）且 App 在前台
-    // （_foreground）却被暂停，就用幂等 resume 拉回。用户主动暂停会把
-    // _playIntent 置 false，守护不会干扰；App 真切后台 _foreground=false，
-    // 守护也不干扰。只拦「刚返回后 5~6 秒的滞后误暂停」。
-    void finishGuard() {
-      _pipRestoreGuardTimer?.cancel();
-      _pipRestoreGuardTimer = null;
-      // 守护结束（回前台/超时）：此刻 _videoHidden 已随 _visible 恢复而失效，
-      // 清除强制标志，让 vid 重新由 _videoHidden 正常管理。
-      _pipRestoringVideo = false;
-    }
-
-    _pipRestoreGuardTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      final expired = _pipRestoreGuardUntil == null ||
-          DateTime.now().isAfter(_pipRestoreGuardUntil!);
-      if (expired || _closed || !_foreground) {
-        finishGuard();
-        return;
-      }
-      if (_playIntent && ready && !player.state.playing) {
-        DiaryService.add('[Play] 画中画返回守护：检测到被动暂停，重新续播');
-        _resume();
-      }
-      // App 已回前台且画面恢复：可以结束守护并交还 vid 管理权。
-      if (_visible && player.state.playing) finishGuard();
-    });
-  }
-
-  /// 画中画返回时「小窗在播」→ 显式恢复播放（幂等，不用翻转语义）。
-  void resumeFromPictureInPicture() => _resume();
-
-  /// 画中画返回时「小窗已暂停」→ 显式保持暂停（幂等）。
-  void pauseFromPictureInPicture() {
-    if (!_usable || !ready) return;
-    _playIntent = false;
-    _pausedSince = DateTime.now();
-    _cancelResumeWatchdog();
-    _scheduleStandbyIdle();
-    unawaited(player.pause());
-    _syncMedia();
-  }
-
   void _setVisible(bool visible) {
     if (_visible == visible) return;
     _visible = visible;
@@ -2046,7 +1890,6 @@ class PlaybackSession extends ChangeNotifier {
       _dropStandby();
       _preloader.clear();
     }
-    if (_pipRestoringVideo) return;
     for (final target in [_player, ?_standby]) {
       final platform = target.platform;
       if (platform is! NativePlayer) continue;
@@ -2111,7 +1954,6 @@ class PlaybackSession extends ChangeNotifier {
     _sleepTimer?.cancel();
     _standbyIdleTimer?.cancel();
     _resumeTimer?.cancel();
-    _pipRestoreGuardTimer?.cancel();
     if (_volumeTimer != null) _saveVolume();
     for (final subscription in _subscriptions) {
       unawaited(subscription.cancel());
