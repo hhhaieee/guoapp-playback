@@ -138,22 +138,21 @@ class _PlaybackPageState extends State<PlaybackPage> {
     unawaited(_playing?.cancel());
     unawaited(_pipPosition?.cancel());
     _playing = player.stream.playing.listen((_) => _sync());
-    // position 变化只喂给画中画时间轴，不触发整页 setState。
-    // _pip.update 内部按 0.5 秒去重，高频调用不会产生高频原生通信。
-    _pipPosition = player.stream.position.listen((_) => _syncPipPosition());
+    // 对齐上游：画中画的 playing/autoEnter 只在 _sync()（playing 状态变化、
+    // 生命周期）时喂给原生。绝不能监听 position 高频喂入——Swift 的 update()
+    // 每次都会重设 canStartPictureInPictureAutomaticallyFromInline = autoEnter，
+    // 退出瞬间 position 流把抖动的 playing/autoEnter=false→true 反复喂下去，
+    // 系统就把小窗又自动弹起，形成「返回全屏→自动重进→状态翻反→卡住」死循环。
+    // 上游不监听 position，所以同样 Swift 层却不会卡。此处只保留低频诊断读数。
+    _pipPosition = player.stream.position.listen((_) => _pipDiag());
   }
 
-  // 诊断：每 2 秒读一次 mpv 的 vid / current-vo，确认「字幕在动但画面卡住」
-  // 是不是 vid 被设成 no（关视频输出）导致。
-  DateTime? _vidDiagAt;
-
-  /// 仅把播放状态与真实位置同步给系统画中画（iOS 真 PiP 时间轴驱动）。
-  void _syncPipPosition() {
+  /// 仅做低频诊断（每 2 秒读 mpv 的 vid/current-vo），不再喂画中画状态。
+  void _pipDiag() {
     if (!mounted) return;
     final session = _session;
     final diagNow = DateTime.now();
-    if (_vidDiagAt == null ||
-        diagNow.difference(_vidDiagAt!).inSeconds >= 2) {
+    if (_vidDiagAt == null || diagNow.difference(_vidDiagAt!).inSeconds >= 2) {
       _vidDiagAt = diagNow;
       final platform = session.player.platform;
       if (platform is NativePlayer) {
@@ -168,26 +167,11 @@ class _PlaybackPageState extends State<PlaybackPage> {
         }());
       }
     }
-    final iosVideo =
-        Platform.isIOS &&
-        !session.audio &&
-        (session.ready && session.aspectKnown || _pip.active);
-    if (!iosVideo) return;
-    _pip.update(
-      aspectRatio: session.aspectRatio,
-      playing: session.player.state.playing,
-      hasPrevious: session.hasPrevious,
-      hasNext: session.hasNext,
-      iosPlayer: session.player,
-      autoEnter:
-          session.player.state.playing &&
-          !_television &&
-          !_audio &&
-          widget.store.playbackPreferences.autoPictureInPicture,
-      duration: session.player.state.duration,
-      position: session.player.state.position,
-    );
   }
+
+  // 诊断：每 2 秒读一次 mpv 的 vid / current-vo，确认「字幕在动但画面卡住」
+  // 是不是 vid 被设成 no（关视频输出）导致。
+  DateTime? _vidDiagAt;
 
   void _sync() {
     if (!mounted) return;
