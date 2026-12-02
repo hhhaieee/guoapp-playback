@@ -943,6 +943,8 @@ const englishTexts = <String, String>{
   '左侧上下滑动调整亮度，右侧上下滑动调整音量':
       'Swipe up or down on the left for brightness and on the right for volume',
   '上下滑动切换剧集': 'Swipe up/down to switch episodes',
+  '左边缘调亮度，右边缘调音量，中间上下滑切集':
+      'Left edge for brightness, right edge for volume, swipe the middle up/down to switch episodes',
   '需先关闭滑动调节亮度/音量': 'Turn off "Swipe for brightness/volume" first',
   '横屏全屏时上滑播放下一集，下滑播放上一集':
       'In landscape fullscreen, swipe up for the next episode and down for the previous one',

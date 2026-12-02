@@ -12,6 +12,9 @@ import 'window_on_top.dart';
 
 typedef MiniWindowFrame = ({double left, double top, double extent});
 
+/// 系统画中画发出的操作。[seconds] 仅 seek 动作携带（快进为正、快退为负）。
+typedef PictureInPictureAction = void Function(String action, [double? seconds]);
+
 const desktopMinimumSize = Size(960, 640);
 const _miniExtent = 480.0;
 
@@ -45,7 +48,7 @@ class PictureInPicture extends ChangeNotifier {
   bool get _system => _ios || defaultTargetPlatform == TargetPlatform.android;
   MethodChannel get _channel => _ios ? _iosChannel : AppDevice.channel;
 
-  void Function(String action)? onAction;
+  PictureInPictureAction? onAction;
   bool _supported = false;
   bool _iosPossible = false;
   bool _active = false;
@@ -55,7 +58,7 @@ class PictureInPicture extends ChangeNotifier {
   double? _windowRatio;
   Timer? _timer;
   Map<String, Object>? _sent;
-  ({Player player, bool playing, bool autoEnter})? _iosSent;
+  ({Player player, bool playing, bool autoEnter, double duration, double position})? _iosSent;
   int _iosUpdate = 0;
   ({Rect bounds, bool maximized, bool fullScreen})? _macRestore;
 
@@ -106,8 +109,14 @@ class PictureInPicture extends ChangeNotifier {
         _iosPossible = possible;
         notifyListeners();
       case 'pictureInPictureAction':
-        if (arguments case {'action': final String action}) {
-          onAction?.call(action);
+        if (arguments is Map && arguments['action'] is String) {
+          final action = arguments['action'] as String;
+          // play/pause/toggle 不带 seconds；seek 才带。
+          final seconds = arguments['seconds'];
+          onAction?.call(
+            action,
+            seconds is num ? seconds.toDouble() : null,
+          );
         }
     }
   }
@@ -150,6 +159,8 @@ class PictureInPicture extends ChangeNotifier {
     required bool hasNext,
     required bool autoEnter,
     Player? iosPlayer,
+    Duration duration = Duration.zero,
+    Duration position = Duration.zero,
   }) {
     if (!_system || !_supported) return;
     if (_ios) {
@@ -157,10 +168,23 @@ class PictureInPicture extends ChangeNotifier {
         clear();
         return;
       }
-      final next = (player: iosPlayer, playing: playing, autoEnter: autoEnter);
+      // duration/position 取整到 0.5 秒再去重，避免 position 每帧微变都触发
+      // 原生通信；position 是 Swift 点播 timeRange 的真实基准，seek 后须跟上。
+      final durationSeconds = (duration.inMilliseconds / 500).round() / 2;
+      final positionSeconds = (position.inMilliseconds / 500).round() / 2;
+      final next = (
+        player: iosPlayer,
+        playing: playing,
+        autoEnter: autoEnter,
+        duration: durationSeconds,
+        position: positionSeconds,
+      );
       if (_iosSent == next) return;
       _iosSent = next;
-      unawaited(_updateIOS(iosPlayer, playing, autoEnter, ++_iosUpdate));
+      unawaited(_updateIOS(
+        iosPlayer, playing, autoEnter, durationSeconds, positionSeconds,
+        ++_iosUpdate,
+      ));
       return;
     }
     final next = <String, Object>{
@@ -183,6 +207,8 @@ class PictureInPicture extends ChangeNotifier {
     Player player,
     bool playing,
     bool autoEnter,
+    double duration,
+    double position,
     int revision,
   ) async {
     try {
@@ -192,6 +218,8 @@ class PictureInPicture extends ChangeNotifier {
         'handle': handle,
         'playing': playing,
         'autoEnter': autoEnter,
+        'duration': duration,
+        'position': position,
       });
     } catch (_) {}
   }

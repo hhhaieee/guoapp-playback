@@ -19,6 +19,17 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
   private var hasFrame = false
   private var possibleObservation: NSKeyValueObservation?
 
+  // 点播时间轴：仅用于让系统识别为点播、显示快进/快退按钮并支持相对跳转。
+  // 注意：送帧 PTS 仍走基座原来的 host 时钟 + DisplayImmediately，绝不改成
+  // 跟随 mpv 位置插值——那套机制（79 的做法）会引入 seek 时的 PTS 跳变与
+  // Dart→Swift 高频位置回传，是画中画返回卡死的主因，这里坚决不碰。
+  private var mediaDuration: Double = 0
+  private var mediaPosition: Double = 0
+  // 用户点「返回全屏」后，本次会话内抑制自动画中画重进：掐断「返回→视图
+  // 重建→系统又自动重进→flush layer→视频输出被拖死」的死循环。换集
+  // (handle 变化)视为新会话，重新允许；手动点画中画按钮不受影响。
+  private var autoEnterSuppressed = false
+
   var possible: Bool { selectedHandle != nil && hasFrame && controller.isPictureInPicturePossible }
 
   init(channel: FlutterMethodChannel) {
@@ -26,14 +37,17 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
     super.init()
     layer.videoGravity = .resizeAspect
     controller.delegate = self
-    controller.requiresLinearPlayback = true
+    // 关闭线性播放，系统才会显示快进/快退按钮（skipByInterval 才有意义）。
+    controller.requiresLinearPlayback = false
     possibleObservation = controller.observe(\.isPictureInPicturePossible, options: [.new]) {
       [weak self] _, _ in
       DispatchQueue.main.async { self?.publishAvailability() }
     }
   }
 
-  func update(handle: Int64?, playing: Bool, autoEnter: Bool) {
+  func update(
+    handle: Int64?, playing: Bool, autoEnter: Bool, duration: Double, position: Double
+  ) {
     if self.selectedHandle != handle {
       if self.selectedHandle == nil, handle != nil {
         let session = AVAudioSession.sharedInstance()
@@ -42,9 +56,22 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
       }
       self.selectedHandle = handle
       hasFrame = false
+      // 时间轴仅用于 timeRange；换集时重置到新片子的起点。
+      mediaPosition = position.isFinite && position >= 0 ? position : 0
       layer.flushAndRemoveImage()
       controller.invalidatePlaybackState()
       publishAvailability()
+      // 换集/新片源视为新会话，重新允许自动画中画。
+      autoEnterSuppressed = false
+    }
+    // 时长与真实位置用于点播 timeRange；只在明显变化时刷新，避免频繁失效。
+    if duration.isFinite && duration > 0, abs(duration - mediaDuration) > 0.5 {
+      mediaDuration = duration
+      controller.invalidatePlaybackState()
+    }
+    if position.isFinite && position >= 0, abs(position - mediaPosition) > 0.5 {
+      mediaPosition = position
+      controller.invalidatePlaybackState()
     }
     if handle == nil {
       controller.canStartPictureInPictureAutomaticallyFromInline = false
@@ -55,7 +82,8 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
       }
       return
     }
-    controller.canStartPictureInPictureAutomaticallyFromInline = autoEnter
+    // 用户点过「返回全屏」的会话内不再自动重进，掐断返回卡死的死循环。
+    controller.canStartPictureInPictureAutomaticallyFromInline = autoEnter && !autoEnterSuppressed
     if self.playing != playing {
       self.playing = playing
       controller.invalidatePlaybackState()
@@ -210,7 +238,15 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
     _ controller: AVPictureInPictureController,
     restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void
   ) {
-    completion(selectedHandle != nil)
+    let restore = selectedHandle != nil
+    if restore {
+      // 用户明确点「返回全屏」= 要看全屏。立即关掉自动重进，否则返回后
+      // 视频视图重建会反复自动重进（曾在一会话内 DidStart 三次），每次
+      // flush layer + 重置时间轴，最终拖垮视频输出导致画面卡住。
+      autoEnterSuppressed = true
+      controller.canStartPictureInPictureAutomaticallyFromInline = false
+    }
+    completion(restore)
   }
 
   func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
@@ -222,7 +258,21 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
   }
 
   func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
-    hasFrame ? CMTimeRange(start: .negativeInfinity, duration: .positiveInfinity) : .invalid
+    // 有限 timeRange 才会被系统判定为点播、显示可用的快进/快退按钮；
+    // 无限范围（直播）会让跳转按钮置灰。
+    guard hasFrame, mediaDuration.isFinite, mediaDuration > 0 else {
+      return .invalid
+    }
+    // 送帧 timebase 走 host 时钟(CACurrentMediaTime)，故 timeRange 也须以
+    // host 时钟为基准构造：start = now - 当前位置，长度 = 时长 + 余量。
+    // 这样系统 currentTime 落在区间内，快进(+N)不会越界被判灰。
+    let now = CACurrentMediaTime()
+    let start = now - mediaPosition
+    let span = mediaDuration + 20
+    return CMTimeRange(
+      start: CMTime(seconds: start, preferredTimescale: 1_000_000),
+      duration: CMTime(seconds: span, preferredTimescale: 1_000_000)
+    )
   }
 
   func pictureInPictureController(
@@ -233,6 +283,26 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
     _ controller: AVPictureInPictureController, skipByInterval skipInterval: CMTime,
     completion completionHandler: @escaping () -> Void
   ) {
+    // 系统画中画的快进/快退按钮：把秒数转发给 Dart，由 mpv 执行真实 seek。
+    // 只做相对跳转转发，不在此重塑送帧时间轴——PTS 仍走 host 时钟，
+    // seek 后由真实位置校准 mediaPosition，避免 79 那套插值导致的卡死。
+    let seconds = skipInterval.seconds.isFinite ? skipInterval.seconds : 0
+    if seconds != 0 {
+      // 本地乐观推进 timeRange 基准，让进度与按钮状态即时跟随；随后由真实
+      // position 校准。仅更新 timeRange 用的 mediaPosition，绝不触碰送帧 PTS。
+      var target = mediaPosition + seconds
+      if mediaDuration > 0 {
+        target = min(max(0, target), mediaDuration)
+      } else {
+        target = max(0, target)
+      }
+      mediaPosition = target
+      controller.invalidatePlaybackState()
+      channel.invokeMethod("pictureInPictureAction", arguments: [
+        "action": "seek",
+        "seconds": seconds,
+      ])
+    }
     completionHandler()
   }
 }

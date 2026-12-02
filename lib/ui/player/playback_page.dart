@@ -42,6 +42,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
   bool _locked = false;
   Player? _bound;
   StreamSubscription<bool>? _playing;
+  // 系统画中画需要 mpv 的真实播放位置校准点播 timeRange（换集/seek 后）。
+  // 单独监听 position，只喂画中画时间轴，不触发整页 setState。
+  StreamSubscription<Duration>? _pipPosition;
 
   PlaybackSession get _session => widget.handle.session;
 
@@ -72,6 +75,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _pip.clear();
     if (_pip.window) unawaited(_restore());
     unawaited(_playing?.cancel());
+    unawaited(_pipPosition?.cancel());
     _pageScope.dispose();
     if (_padFullscreen.value) _applyPadFullscreen(false);
     _padFullscreen.dispose();
@@ -113,7 +117,36 @@ class _PlaybackPageState extends State<PlaybackPage> {
     if (identical(player, _bound)) return;
     _bound = player;
     unawaited(_playing?.cancel());
+    unawaited(_pipPosition?.cancel());
     _playing = player.stream.playing.listen((_) => _sync());
+    // position 变化只喂画中画时间轴，_pip.update 内部按 0.5 秒去重，
+    // 不会产生高频原生通信；不触发整页 setState。
+    _pipPosition = player.stream.position.listen((_) => _syncPipPosition());
+  }
+
+  /// 仅把播放状态与真实位置同步给系统画中画（点播 timeRange 基准）。
+  void _syncPipPosition() {
+    if (!mounted) return;
+    final session = _session;
+    final iosVideo =
+        Platform.isIOS &&
+        !session.audio &&
+        (session.ready && session.aspectKnown || _pip.active);
+    if (!iosVideo) return;
+    _pip.update(
+      aspectRatio: session.aspectRatio,
+      playing: session.player.state.playing,
+      hasPrevious: session.hasPrevious,
+      hasNext: session.hasNext,
+      iosPlayer: session.player,
+      autoEnter:
+          session.player.state.playing &&
+          !_television &&
+          !_audio &&
+          widget.store.playbackPreferences.autoPictureInPicture,
+      duration: session.player.state.duration,
+      position: session.player.state.position,
+    );
   }
 
   void _sync() {
@@ -135,6 +168,8 @@ class _PlaybackPageState extends State<PlaybackPage> {
           !_television &&
           !_audio &&
           widget.store.playbackPreferences.autoPictureInPicture,
+      duration: session.player.state.duration,
+      position: session.player.state.position,
     );
     _pip.resize(session.aspectRatio);
   }
@@ -160,7 +195,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
     Navigator.of(context).popUntil((other) => other == route);
   }
 
-  void _action(String action) {
+  void _action(String action, [double? seconds]) {
     switch (action) {
       case 'play':
         if (!_session.player.state.playing) _session.togglePlayback();
@@ -172,6 +207,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
         unawaited(_session.previous());
       case 'next':
         unawaited(_session.next());
+      case 'seek':
+        // 系统画中画快进/快退按钮：按系统给的秒数相对跳转。
+        if (seconds != null) _session.seekBy(seconds.round());
     }
   }
 
