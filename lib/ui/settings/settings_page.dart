@@ -40,6 +40,60 @@ void openUsers(BuildContext context, LocalStore store) => openPage<void>(
 Future<void> openProxySettings(BuildContext context, LocalStore store) =>
     openPage<void>(context, (_) => _ProxySettingsPage(store: store));
 
+/// 打开单个设置组（供「我的」页面各入口使用）。
+Future<void> openSettingsGroup(
+  BuildContext context,
+  LocalStore store,
+  SettingsGroup group,
+) => openPage<void>(
+  context,
+  (_) => _SettingsGroupPage(store: store, group: group),
+);
+
+class _SettingsGroupPage extends StatefulWidget {
+  const _SettingsGroupPage({required this.store, required this.group});
+  final LocalStore store;
+  final SettingsGroup group;
+
+  @override
+  State<_SettingsGroupPage> createState() => _SettingsGroupPageState();
+}
+
+class _SettingsGroupPageState extends State<_SettingsGroupPage> {
+  ResourceSettingsEditor? _editor;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _editor ??= ResourceSettingsEditor(
+      AppScope.of(context).repository,
+      widget.store,
+    )..load();
+  }
+
+  @override
+  void dispose() {
+    _editor?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(widget.group.label)),
+    body: ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      children: [
+        SettingsSection(
+          group: widget.group,
+          store: widget.store,
+          editor: _editor!,
+          open: (title, body) => _openFullPage(context, title, body),
+        ),
+      ],
+    ),
+  );
+}
+
 class _ProxySettingsPage extends StatefulWidget {
   const _ProxySettingsPage({required this.store});
   final LocalStore store;
