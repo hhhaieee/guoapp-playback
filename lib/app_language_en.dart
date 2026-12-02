@@ -928,6 +928,12 @@ const englishTexts = <String, String>{
   '窗口竖长时横屏视频画面居中，滚轮切集，点选集右边的按钮进入全屏':
       'Landscape videos are centered in tall windows; scroll to switch episodes, and click the button next to Episodes for fullscreen',
   '点开剧集直接播放': 'Play directly from the list',
+  '长视频预缓冲': 'Prebuffer long videos',
+  '播放时从当前位置向后预先缓存到本机，弱网拖动与连续观看更流畅；短剧仍预加载后续 3-4 集':
+      'Caches ahead from the current position for smoother seeking and continuous playback on weak networks; short dramas still preload the next 3-4 episodes',
+  '去除片源插播广告': 'Remove in-stream ads',
+  '自动过滤 HLS 中的插播广告片段（含异域名短段、明文短段与重复片段）':
+      'Automatically filters in-stream ad segments in HLS (cross-domain shorts, plain-text shorts and repeated segments)',
   '跳过详情页直接进入播放，返回时回到列表':
       'Skips the details page and starts playing; going back returns to the list',
   '双击快退/快进': 'Double-tap to rewind/forward',
@@ -963,6 +969,14 @@ const englishTexts = <String, String>{
   '离开应用时自动小窗': 'Auto picture-in-picture on leave',
   '播放中回到桌面时自动进入画中画':
       'Enters picture-in-picture when you go home during playback',
+  '离开应用后': 'After leaving the app',
+  '以下三种方式互斥，只能选择其中一项':
+      'The following three modes are mutually exclusive; pick only one',
+  '离开即暂停': 'Pause on leave',
+  '离开应用或锁屏后停止播放': 'Stop playback when you leave the app or lock the screen',
+  '自动画中画': 'Auto picture-in-picture',
+  '播放中回到桌面时自动进入画中画（横竖屏均可）':
+      'Enters picture-in-picture when you go home during playback (both orientations)',
   '窗口置顶': 'Always on top',
   '窗口始终显示在其他窗口上方，重启应用后仍然生效':
       'Keeps the window above others, even after restarting the app',

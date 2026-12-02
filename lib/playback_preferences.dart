@@ -92,6 +92,23 @@ const danmakuShadowMax = 12.0;
 const danmakuSpeedMin = .5;
 const danmakuSpeedMax = 2.0;
 
+/// 长视频缓存预缓冲容量档位（MB）。0 表示关闭。
+/// 短剧仍按预加载后续 3-4 集处理，与该档位无关。
+enum PrebufferSize {
+  off(0, '关闭'),
+  mb200(200, '200 MB'),
+  mb500(500, '500 MB'),
+  mb750(750, '750 MB'),
+  mb1000(1000, '1000 MB');
+
+  const PrebufferSize(this.megabytes, this.label);
+
+  final int megabytes;
+  final String label;
+
+  int get bytes => megabytes * 1024 * 1024;
+}
+
 const danmakuWordLength = 40;
 const danmakuWordLimit = 60;
 
@@ -130,6 +147,8 @@ class PlaybackPreferences {
     this.backgroundPlayback = false,
     this.videoFit = VideoFit.auto,
     this.desktopBindings = const DesktopPlayerBindings(),
+    this.prebufferSize = PrebufferSize.off,
+    this.removeAds = true,
   });
 
   final double speed;
@@ -168,6 +187,8 @@ class PlaybackPreferences {
   final bool backgroundPlayback;
   final VideoFit videoFit;
   final DesktopPlayerBindings desktopBindings;
+  final PrebufferSize prebufferSize;
+  final bool removeAds;
 
   bool preopens({required bool television}) => preopen ?? !television;
 
@@ -205,6 +226,8 @@ class PlaybackPreferences {
     bool? backgroundPlayback,
     VideoFit? videoFit,
     DesktopPlayerBindings? desktopBindings,
+    PrebufferSize? prebufferSize,
+    bool? removeAds,
   }) => PlaybackPreferences(
     speed: speed ?? this.speed,
     quality: quality ?? this.quality,
@@ -239,6 +262,8 @@ class PlaybackPreferences {
     backgroundPlayback: backgroundPlayback ?? this.backgroundPlayback,
     videoFit: videoFit ?? this.videoFit,
     desktopBindings: desktopBindings ?? this.desktopBindings,
+    prebufferSize: prebufferSize ?? this.prebufferSize,
+    removeAds: removeAds ?? this.removeAds,
   );
 
   Map<String, dynamic> toJson() => {
@@ -276,6 +301,8 @@ class PlaybackPreferences {
     'backgroundPlayback': backgroundPlayback,
     'videoFit': videoFit.name,
     if (!desktopBindings.isDefault) 'desktopBindings': desktopBindings.toJson(),
+    'prebufferSize': prebufferSize.name,
+    'removeAds': removeAds,
   };
 
   factory PlaybackPreferences.fromJson(Map<String, dynamic> value) {
@@ -346,6 +373,10 @@ class PlaybackPreferences {
       backgroundPlayback: value['backgroundPlayback'] as bool? ?? false,
       videoFit: VideoFit.values.asNameMap()[value['videoFit']] ?? VideoFit.auto,
       desktopBindings: DesktopPlayerBindings.fromJson(value['desktopBindings']),
+      prebufferSize:
+          PrebufferSize.values.asNameMap()[value['prebufferSize']] ??
+          PrebufferSize.off,
+      removeAds: value['removeAds'] as bool? ?? true,
     );
   }
 }
