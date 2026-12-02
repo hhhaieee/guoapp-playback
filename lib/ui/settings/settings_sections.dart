@@ -95,19 +95,15 @@ Map<TelevisionDecoder, String> get _androidDecoders => {
   ..._decoders,
   TelevisionDecoder.hardwareDirect: tr('硬解（直通）'),
 };
-List<List<(String, String)>> get _links => [
+const _links = [
   [
-    (tr('GitHub · 重建版'), const String.fromEnvironment('PROJECT_URL')),
-    (tr('GitHub · 原作者'), 'https://github.com/fish2018'),
+    ('GitHub · 重建版', 'https://github.com/hhhaieee/guoapp-playback'),
+    ('GitHub · 原作者', 'http://github.com/Xanerix/guoapp'),
   ],
   [
-    (tr('Telegram · 交流群组'), const String.fromEnvironment('TELEGRAM_GROUP_URL')),
-    (
-      tr('Telegram · 更新频道'),
-      const String.fromEnvironment('TELEGRAM_CHANNEL_URL'),
-    ),
+    ('Telegram · 交流群组', 'https://t.me/+YSqr4JMPdSg2YWJl'),
+    ('Telegram · 更新频道', 'https://t.me/+Wzj_vGsELV04OTc9'),
   ],
-  [(tr('感谢赞助 · mnyyds'), 'https://github.com/mnyyds')],
 ];
 
 class SettingsSection extends StatelessWidget {
@@ -737,18 +733,11 @@ class SettingsSection extends StatelessWidget {
           ),
           const _UpdateCheckTile(),
           SwitchTile(
-            title: tr('启动时检查更新'),
-            subtitle: tr('应用或已安装站源有新版本时启动提示，可忽略指定版本'),
+            title: '启动时检查更新',
+            subtitle: '有新版本时每次启动都会提示，可在提示里忽略此版本',
             value: store.checkUpdates,
             onChanged: (value) =>
                 saveSetting(context, () => store.setCheckUpdates(value)),
-          ),
-          SwitchTile(
-            title: tr('匿名使用统计'),
-            subtitle: tr('启动时发送随机编号、版本号、平台和所属版本，用于统计使用人数'),
-            value: store.shareUsage,
-            onChanged: (value) =>
-                saveSetting(context, () => store.setShareUsage(value)),
           ),
         ],
       ),
