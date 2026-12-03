@@ -764,10 +764,13 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     final showDanmaku = _session.danmakuSupported && fits(_iconSlot + 4);
     final showVolume = !widget.touch && fits(_iconSlot);
     final showFit = !_session.audio && fits(_iconSlot);
-    final showMiniWindow = widget.onMiniWindow != null && fits(_iconSlot);
+    final actionButton = _session.preferences.actionButton;
+    final wantMini = actionButton == PlayerActionButton.pip;
+    final wantCast = actionButton == PlayerActionButton.cast && castSupported;
+    final showMiniWindow = wantMini && widget.onMiniWindow != null && fits(_iconSlot);
     final showSleep = fits(_iconSlot);
     final showBackground = MediaControls.supported && fits(_iconSlot);
-    final showCast = castSupported && fits(_iconSlot);
+    final showCast = wantCast && fits(_iconSlot);
     return Row(
       children: [
         _icon(

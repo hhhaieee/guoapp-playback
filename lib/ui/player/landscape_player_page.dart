@@ -726,7 +726,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               if (PlayerHomeButton.available(context))
                 const PlayerHomeButton(size: 44),
               const Spacer(),
-              if (widget.onMiniWindow case final onMiniWindow?)
+              if (_session.preferences.actionButton == PlayerActionButton.pip &&
+                  widget.onMiniWindow case final onMiniWindow?)
                 _icon(
                   Icons.picture_in_picture_alt_rounded,
                   tr('小窗'),
@@ -887,7 +888,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 ),
               const SizedBox(width: 4),
               if (session.danmakuSupported) _danmakuButton(context),
-              if (widget.onMiniWindow case final onMiniWindow?)
+              if (_session.preferences.actionButton == PlayerActionButton.pip &&
+                  widget.onMiniWindow case final onMiniWindow?)
                 _icon(
                   Icons.picture_in_picture_alt_rounded,
                   tr('小窗'),

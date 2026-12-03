@@ -939,6 +939,16 @@ class PlaybackSession extends ChangeNotifier {
       ].join(','),
     );
     await platform.setProperty('network-timeout', '20');
+    // 画面增强（低成本模拟）：用 mpv 的 lavfi unsharp 轻度锐化补充纹理细节。
+    // 只作用于 mpv 解码后的帧，不改 PiP 送帧栈；默认关闭。
+    try {
+      await platform.setProperty(
+        'vf',
+        store.playbackPreferences.videoEnhance
+            ? 'lavfi=[unsharp=5:5:0.8:5:5:0.0]'
+            : '',
+      );
+    } catch (_) {}
     if (Platform.isIOS) {
       await platform.setProperty('vid', _videoHidden ? 'no' : 'auto');
     }
@@ -1763,6 +1773,28 @@ class PlaybackSession extends ChangeNotifier {
         _notify();
       }
       rethrow;
+    }
+  }
+
+  /// 控制栏附加按钮：投屏 / 画中画 / 都不显示。
+  Future<void> setActionButton(PlayerActionButton value) async {
+    await _savePreferences(_preferences.copyWith(actionButton: value));
+    _notify();
+  }
+
+  /// 画面增强：保存偏好，并即时把锐化滤镜应用到当前播放器。
+  /// 只设置 mpv 的 vf 属性，不改 PiP 送帧栈。
+  Future<void> setVideoEnhance(bool value) async {
+    await _savePreferences(_preferences.copyWith(videoEnhance: value));
+    _notify();
+    final platform = _player.platform;
+    if (platform is NativePlayer) {
+      try {
+        await platform.setProperty(
+          'vf',
+          value ? 'lavfi=[unsharp=5:5:0.8:5:5:0.0]' : '',
+        );
+      } catch (_) {}
     }
   }
 

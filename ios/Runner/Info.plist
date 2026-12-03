@@ -41,6 +41,8 @@
 	</dict>
 	<key>NSFaceIDUsageDescription</key>
 	<string>用于解锁已隐藏的 18+ 片源</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于搜索并连接同一 Wi-Fi 下的电视或盒子进行投屏</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

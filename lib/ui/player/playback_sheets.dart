@@ -215,6 +215,20 @@ class PlaybackSettingsList extends StatelessWidget {
                   ),
               ],
             ),
+            const SizedBox(height: 18),
+            Text(tr('画面增强'), style: label),
+            const SizedBox(height: 10),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(tr('轻度锐化增强')),
+              subtitle: Text(
+                tr('轻度补充画面纹理与细节，会增加耗电；部分设备切换后重新进入播放生效'),
+                style: TextStyle(fontSize: 12, color: label.color),
+              ),
+              value: session.preferences.videoEnhance,
+              onChanged: (value) =>
+                  _change(() => session.setVideoEnhance(value)),
+            ),
           ],
           const SizedBox(height: 18),
           Text(sleepTimerLabel(session), style: label),
@@ -275,14 +289,32 @@ class PlaybackSettingsList extends StatelessWidget {
                   _change(() => session.setBackgroundPlayback(value)),
             ),
           ],
-          if (onMiniWindow case final onMiniWindow?)
+          const SizedBox(height: 18),
+          Text(tr('控制栏附加按钮'), style: label),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final action in PlayerActionButton.values)
+                _Choice(
+                  label: action.label,
+                  selected: action == session.preferences.actionButton,
+                  onSelected: () =>
+                      _change(() => session.setActionButton(action)),
+                ),
+            ],
+          ),
+          if (session.preferences.actionButton == PlayerActionButton.pip &&
+              onMiniWindow case final onMiniWindow?)
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.picture_in_picture_alt_rounded),
               title: Text(tr('小窗播放')),
               onTap: onMiniWindow,
             ),
-          if (castSupported)
+          if (session.preferences.actionButton == PlayerActionButton.cast &&
+              castSupported)
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.cast_rounded),

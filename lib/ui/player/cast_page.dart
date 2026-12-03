@@ -11,7 +11,9 @@ import '../../playback_session.dart';
 import 'playback_sheets.dart';
 import 'player_surface.dart' show formatClock;
 
-bool get castSupported => !Platform.isIOS;
+// DLNA 投屏走 Go 层的本机 HTTP 流服务（电视自行拉流），跨平台可用。
+// iOS 同样支持：需导弹幕和观看进度由本机应用中转，投屏期间请保持应用在前台。
+bool get castSupported => true;
 
 Future<void> startCast(BuildContext context, PlaybackSession session) async {
   session.pause();

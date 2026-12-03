@@ -109,6 +109,18 @@ enum PrebufferSize {
   int get bytes => megabytes * 1024 * 1024;
 }
 
+/// 播放器控制栏的附加按钮：投屏 / 画中画 / 都不显示。
+enum PlayerActionButton {
+  cast('投屏'),
+  pip('画中画'),
+  none('都不显示');
+
+  const PlayerActionButton(this._label);
+
+  final String _label;
+  String get label => tr(_label);
+}
+
 const danmakuWordLength = 40;
 const danmakuWordLimit = 60;
 
@@ -149,6 +161,8 @@ class PlaybackPreferences {
     this.desktopBindings = const DesktopPlayerBindings(),
     this.prebufferSize = PrebufferSize.off,
     this.removeAds = true,
+    this.actionButton = PlayerActionButton.cast,
+    this.videoEnhance = false,
   });
 
   final double speed;
@@ -189,6 +203,8 @@ class PlaybackPreferences {
   final DesktopPlayerBindings desktopBindings;
   final PrebufferSize prebufferSize;
   final bool removeAds;
+  final PlayerActionButton actionButton;
+  final bool videoEnhance;
 
   bool preopens({required bool television}) => preopen ?? !television;
 
@@ -228,6 +244,8 @@ class PlaybackPreferences {
     DesktopPlayerBindings? desktopBindings,
     PrebufferSize? prebufferSize,
     bool? removeAds,
+    PlayerActionButton? actionButton,
+    bool? videoEnhance,
   }) => PlaybackPreferences(
     speed: speed ?? this.speed,
     quality: quality ?? this.quality,
@@ -264,6 +282,8 @@ class PlaybackPreferences {
     desktopBindings: desktopBindings ?? this.desktopBindings,
     prebufferSize: prebufferSize ?? this.prebufferSize,
     removeAds: removeAds ?? this.removeAds,
+    actionButton: actionButton ?? this.actionButton,
+    videoEnhance: videoEnhance ?? this.videoEnhance,
   );
 
   Map<String, dynamic> toJson() => {
@@ -303,6 +323,8 @@ class PlaybackPreferences {
     if (!desktopBindings.isDefault) 'desktopBindings': desktopBindings.toJson(),
     'prebufferSize': prebufferSize.name,
     'removeAds': removeAds,
+    if (actionButton != PlayerActionButton.cast) 'actionButton': actionButton.name,
+    if (videoEnhance) 'videoEnhance': true,
   };
 
   factory PlaybackPreferences.fromJson(Map<String, dynamic> value) {
@@ -377,6 +399,10 @@ class PlaybackPreferences {
           PrebufferSize.values.asNameMap()[value['prebufferSize']] ??
           PrebufferSize.off,
       removeAds: value['removeAds'] as bool? ?? true,
+      actionButton:
+          PlayerActionButton.values.asNameMap()[value['actionButton']] ??
+          PlayerActionButton.cast,
+      videoEnhance: value['videoEnhance'] as bool? ?? false,
     );
   }
 }

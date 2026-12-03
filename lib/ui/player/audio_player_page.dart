@@ -1101,7 +1101,8 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
             color: idle,
             tooltip: tr('下载选集'),
           ),
-        if (castSupported)
+        if (castSupported &&
+            session.preferences.actionButton == PlayerActionButton.cast)
           IconButton(
             onPressed: () => unawaited(startCast(context, session)),
             icon: const Icon(Icons.cast_rounded),

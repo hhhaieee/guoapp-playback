@@ -628,6 +628,12 @@ const englishTexts = <String, String>{
   '收起选集': 'Hide episodes',
   '展开选集': 'Show episodes',
   '投屏': 'Cast',
+  '都不显示': 'Hide both',
+  '控制栏附加按钮': 'Extra control button',
+  '画面增强': 'Picture enhancement',
+  '轻度锐化增强': 'Mild sharpening',
+  '轻度补充画面纹理与细节，会增加耗电；部分设备切换后重新进入播放生效':
+      'Mildly sharpens textures and details. Uses more battery; on some devices, reopen the player to apply.',
   '播放设置': 'Playback settings',
   '选择投屏设备': 'Choose a cast device',
   '重新搜索': 'Search again',
