@@ -162,7 +162,6 @@ class PlaybackPreferences {
     this.prebufferSize = PrebufferSize.off,
     this.removeAds = true,
     this.actionButton = PlayerActionButton.cast,
-    this.videoEnhance = false,
   });
 
   final double speed;
@@ -204,7 +203,6 @@ class PlaybackPreferences {
   final PrebufferSize prebufferSize;
   final bool removeAds;
   final PlayerActionButton actionButton;
-  final bool videoEnhance;
 
   bool preopens({required bool television}) => preopen ?? !television;
 
@@ -245,7 +243,6 @@ class PlaybackPreferences {
     PrebufferSize? prebufferSize,
     bool? removeAds,
     PlayerActionButton? actionButton,
-    bool? videoEnhance,
   }) => PlaybackPreferences(
     speed: speed ?? this.speed,
     quality: quality ?? this.quality,
@@ -283,7 +280,6 @@ class PlaybackPreferences {
     prebufferSize: prebufferSize ?? this.prebufferSize,
     removeAds: removeAds ?? this.removeAds,
     actionButton: actionButton ?? this.actionButton,
-    videoEnhance: videoEnhance ?? this.videoEnhance,
   );
 
   Map<String, dynamic> toJson() => {
@@ -324,7 +320,6 @@ class PlaybackPreferences {
     'prebufferSize': prebufferSize.name,
     'removeAds': removeAds,
     if (actionButton != PlayerActionButton.cast) 'actionButton': actionButton.name,
-    if (videoEnhance) 'videoEnhance': true,
   };
 
   factory PlaybackPreferences.fromJson(Map<String, dynamic> value) {
@@ -402,7 +397,6 @@ class PlaybackPreferences {
       actionButton:
           PlayerActionButton.values.asNameMap()[value['actionButton']] ??
           PlayerActionButton.cast,
-      videoEnhance: value['videoEnhance'] as bool? ?? false,
     );
   }
 }

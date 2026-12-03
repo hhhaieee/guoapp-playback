@@ -24,9 +24,9 @@ Map<String, String> get pageTransitionModes => {
 
 Map<String, String> get startupPages => {
   'explore': tr('首页'),
-  'search': tr('搜索'),
-  'find': tr('分类'),
+  'find': tr('找剧'),
   'mine': tr('我的'),
+  'search': tr('搜索'),
 };
 
 Map<String, String> get displayModes => {

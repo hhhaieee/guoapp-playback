@@ -11,53 +11,6 @@ class DiaryService {
   static int _clears = 0;
   static final ValueNotifier<int> revision = ValueNotifier<int>(0);
 
-  /// 播放诊断元数据：版本/平台由启动时写入；线路、片名集数、失败原因由播放会话写入。
-  /// 这些「基础信息」始终保留，供「复制播放诊断日志」生成摘要。
-  static String version = '';
-  static String platform = '';
-  static String currentTitle = '';
-  static String currentRoute = '';
-  static String lastFailure = '';
-
-  /// 拖动与缓冲细节是否记录。基础信息始终记录，只有细节受此开关控制。
-  static bool detailLogEnabled = false;
-
-  /// 设置应用元数据（版本、平台），在启动时调用。
-  static void setAppInfo({required String version, required String platform}) {
-    DiaryService.version = version;
-    DiaryService.platform = platform;
-  }
-
-  /// 更新当前播放上下文（片名/集数、线路）。
-  static void setPlaybackContext({String? title, String? route}) {
-    if (title != null) currentTitle = title;
-    if (route != null) currentRoute = route;
-  }
-
-  /// 记录一次播放失败原因（供摘要展示最近一次失败）。
-  static void setFailure(String reason) => lastFailure = reason;
-
-  /// 仅当「拖动与缓冲细节」开关开启时记录。基础日志请用 [add]。
-  static void addDetail(String message) {
-    if (!detailLogEnabled) return;
-    add(message);
-  }
-
-  /// 播放诊断摘要：版本、平台、当前线路和播放失败原因。
-  static String get playbackSummary {
-    final buffer = StringBuffer()
-      ..writeln('版本: ${version.isEmpty ? '未知' : version}')
-      ..writeln('平台: ${platform.isEmpty ? '未知' : platform}');
-    if (currentTitle.isNotEmpty) buffer.writeln('当前播放: $currentTitle');
-    if (currentRoute.isNotEmpty) buffer.writeln('当前线路: $currentRoute');
-    if (lastFailure.isNotEmpty) {
-      buffer.writeln('最近播放失败原因: $lastFailure');
-    } else {
-      buffer.writeln('最近播放失败原因: 无');
-    }
-    return buffer.toString().trimRight();
-  }
-
   static void add(String message) {
     final entry = '[${_clock(DateTime.now())}] $message';
     _entries.add(entry);

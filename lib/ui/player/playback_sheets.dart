@@ -85,6 +85,109 @@ class SheetHeader extends StatelessWidget {
 
 const sheetTitle = TextStyle(fontSize: 20, fontWeight: FontWeight.w700);
 
+/// 播放器控制栏上的功能按钮，占据原本画中画按钮的位置。
+///
+/// 按钮常驻不消失：点击弹出「投屏 / 画中画 / 都不显示」选择，选中后立即执行
+/// 并记住偏好。这样无论当前选了哪一项，播放器上始终有一个可切换的入口。
+class ActionButtonPicker extends StatelessWidget {
+  const ActionButtonPicker({
+    super.key,
+    required this.session,
+    required this.onCast,
+    this.onMiniWindow,
+    this.size = 44,
+    this.iconSize = 24,
+  });
+
+  final PlaybackSession session;
+  final VoidCallback onCast;
+  final VoidCallback? onMiniWindow;
+  final double size;
+  final double iconSize;
+
+  static IconData iconOf(PlayerActionButton action) => switch (action) {
+    PlayerActionButton.cast => Icons.cast_rounded,
+    PlayerActionButton.pip => Icons.picture_in_picture_alt_rounded,
+    PlayerActionButton.none => Icons.cast_off_rounded,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final action = session.preferences.actionButton;
+    return Semantics(
+      label: tr('投屏或画中画'),
+      button: true,
+      child: Builder(
+        builder: (context) => SizedBox(
+          width: size,
+          height: size,
+          child: IconButton(
+            onPressed: () => _pick(context),
+            icon: Icon(iconOf(action), key: ValueKey(action)),
+            iconSize: iconSize,
+            tooltip: action.label,
+            color: Colors.white,
+            style: IconButton.styleFrom(
+              fixedSize: Size.square(size),
+              padding: EdgeInsets.zero,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pick(BuildContext context) async {
+    final colors = Theme.of(context).colorScheme;
+    final current = session.preferences.actionButton;
+    final box = context.findRenderObject() as RenderBox?;
+    final anchor = box != null
+        ? RelativeRect.fromRect(
+            box.localToGlobal(Offset.zero) & box.size,
+            Offset.zero & MediaQuery.sizeOf(context).size,
+          )
+        : RelativeRect.fromLTRB(
+            MediaQuery.sizeOf(context).width / 2,
+            MediaQuery.sizeOf(context).height / 2,
+            MediaQuery.sizeOf(context).width / 2,
+            MediaQuery.sizeOf(context).height / 2,
+          );
+    final picked = await showMenu<PlayerActionButton>(
+      context: context,
+      position: anchor,
+      color: const Color(0xE0141414),
+      surfaceTintColor: Colors.transparent,
+      items: [
+        for (final action in PlayerActionButton.values)
+          PopupMenuItem<PlayerActionButton>(
+            value: action,
+            child: Row(
+              children: [
+                Icon(iconOf(action), size: 20, color: Colors.white),
+                const SizedBox(width: 12),
+                Text(action.label, style: const TextStyle(color: Colors.white)),
+                if (action == current) ...[
+                  const Spacer(),
+                  Icon(Icons.check_rounded, size: 18, color: colors.primary),
+                ],
+              ],
+            ),
+          ),
+      ],
+    );
+    if (picked == null) return;
+    await session.setActionButton(picked);
+    switch (picked) {
+      case PlayerActionButton.cast:
+        onCast();
+      case PlayerActionButton.pip:
+        onMiniWindow?.call();
+      case PlayerActionButton.none:
+        break;
+    }
+  }
+}
+
 class PlaybackSettings extends StatelessWidget {
   const PlaybackSettings({
     super.key,
@@ -214,20 +317,6 @@ class PlaybackSettingsList extends StatelessWidget {
                     onSelected: () => _change(() => session.setVideoFit(fit)),
                   ),
               ],
-            ),
-            const SizedBox(height: 18),
-            Text(tr('画面增强'), style: label),
-            const SizedBox(height: 10),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(tr('轻度锐化增强')),
-              subtitle: Text(
-                tr('轻度补充画面纹理与细节，会增加耗电；部分设备切换后重新进入播放生效'),
-                style: TextStyle(fontSize: 12, color: label.color),
-              ),
-              value: session.preferences.videoEnhance,
-              onChanged: (value) =>
-                  _change(() => session.setVideoEnhance(value)),
             ),
           ],
           const SizedBox(height: 18),

@@ -649,13 +649,11 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                   ],
                 ),
               ),
-              if (widget.onMiniWindow case final mini?)
-                IconButton(
-                  onPressed: mini,
-                  icon: const Icon(Icons.picture_in_picture_alt_rounded),
-                  color: Colors.white.withValues(alpha: .85),
-                  tooltip: tr('小窗播放'),
-                ),
+              ActionButtonPicker(
+                session: _session,
+                onMiniWindow: widget.onMiniWindow,
+                onCast: () => unawaited(startCast(context, _session)),
+              ),
             ],
           ),
         ),
@@ -1101,8 +1099,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
             color: idle,
             tooltip: tr('下载选集'),
           ),
-        if (castSupported &&
-            session.preferences.actionButton == PlayerActionButton.cast)
+        if (castSupported)
           IconButton(
             onPressed: () => unawaited(startCast(context, session)),
             icon: const Icon(Icons.cast_rounded),

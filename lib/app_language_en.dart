@@ -635,10 +635,7 @@ const englishTexts = <String, String>{
   '投屏': 'Cast',
   '都不显示': 'Hide both',
   '控制栏附加按钮': 'Extra control button',
-  '画面增强': 'Picture enhancement',
-  '轻度锐化增强': 'Mild sharpening',
-  '轻度补充画面纹理与细节，会增加耗电；部分设备切换后重新进入播放生效':
-      'Mildly sharpens textures and details. Uses more battery; on some devices, reopen the player to apply.',
+  '投屏或画中画': 'Cast or Picture-in-Picture',
   '播放设置': 'Playback settings',
   '选择投屏设备': 'Choose a cast device',
   '重新搜索': 'Search again',
@@ -1043,17 +1040,6 @@ const englishTexts = <String, String>{
   '启动时发送随机编号、版本号、平台和所属版本，用于统计使用人数':
       'Sends a random ID, version, platform and build on launch to count users',
   '无法打开浏览器，链接已复制': 'Can\'t open the browser; link copied',
-  '播放诊断日志': 'Playback diagnostics log',
-  '版本、平台、当前线路和播放失败原因始终记录；开关只额外记录拖动与缓冲细节':
-      'Version, platform, current route and playback failures are always logged; the switch only adds seek and buffering details',
-  '复制播放诊断日志': 'Copy playback diagnostics',
-  '含版本、平台、当前线路和播放失败原因':
-      'Includes version, platform, current route and playback failures',
-  '分享全量诊断日志': 'Share full diagnostics log',
-  '导出完整日志（含轮转与错误记录），直接调起系统分享':
-      'Export the complete log (including rotated and error records) and open system share',
-  '诊断摘要已复制': 'Diagnostics summary copied',
-  '无法调起系统分享': 'Unable to open system share',
   '播放调试日记': 'Playback debug logs',
   '查看并复制应用运行与播放器的详细事件日志': 'View and copy detailed app and player event logs',
   '检查更新': 'Check for updates',

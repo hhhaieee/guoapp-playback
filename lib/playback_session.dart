@@ -435,10 +435,6 @@ class PlaybackSession extends ChangeNotifier {
   void _buffering(bool buffering) {
     if (buffering != _loggedBuffering) {
       _loggedBuffering = buffering;
-      DiaryService.addDetail(
-        '[Play][细节] ${buffering ? '开始缓冲' : '缓冲结束'} '
-        '位置=${player.state.position.inSeconds}s',
-      );
     }
     _stallTimer?.cancel();
     if (buffering) {
@@ -947,16 +943,6 @@ class PlaybackSession extends ChangeNotifier {
       ].join(','),
     );
     await platform.setProperty('network-timeout', '20');
-    // 画面增强（低成本模拟）：用 mpv 的 lavfi unsharp 轻度锐化补充纹理细节。
-    // 只作用于 mpv 解码后的帧，不改 PiP 送帧栈；默认关闭。
-    try {
-      await platform.setProperty(
-        'vf',
-        store.playbackPreferences.videoEnhance
-            ? 'lavfi=[unsharp=5:5:0.8:5:5:0.0]'
-            : '',
-      );
-    } catch (_) {}
     if (Platform.isIOS) {
       await platform.setProperty('vid', _videoHidden ? 'no' : 'auto');
     }
@@ -1077,12 +1063,6 @@ class PlaybackSession extends ChangeNotifier {
         await _limitCache(player, !_engaged);
         await _selectAudio(player, true);
         _plan = plan;
-        DiaryService.setPlaybackContext(
-          title: '${detail.drama.title} · ${detail.episodes[index].title}',
-          route: plan.routeCount > 1
-              ? '${plan.routeIndex + 1}/${plan.routeCount}'
-              : '1/1',
-        );
         installed = true;
         _acceptErrors = true;
         await player.open(
@@ -1119,7 +1099,6 @@ class PlaybackSession extends ChangeNotifier {
           if (prepared != null) await _release(prepared.session);
           if (_current(ticket)) {
             final failure = _diagnostic(error);
-            DiaryService.setFailure(failure);
             DiaryService.add('[Play] 无法播放：$failure');
             _loading = false;
             _localFailure = error is AppFailure && error.code == 'local_media';
@@ -1620,7 +1599,6 @@ class PlaybackSession extends ChangeNotifier {
       }
     }
     if (succeeded && ticket == _seekSequence) {
-      DiaryService.addDetail('[Play][细节] 拖动跳转 目标=${target.inSeconds}s');
       _watchSeek(target);
     }
     return succeeded;
@@ -1799,22 +1777,6 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> setActionButton(PlayerActionButton value) async {
     await _savePreferences(_preferences.copyWith(actionButton: value));
     _notify();
-  }
-
-  /// 画面增强：保存偏好，并即时把锐化滤镜应用到当前播放器。
-  /// 只设置 mpv 的 vf 属性，不改 PiP 送帧栈。
-  Future<void> setVideoEnhance(bool value) async {
-    await _savePreferences(_preferences.copyWith(videoEnhance: value));
-    _notify();
-    final platform = _player.platform;
-    if (platform is NativePlayer) {
-      try {
-        await platform.setProperty(
-          'vf',
-          value ? 'lavfi=[unsharp=5:5:0.8:5:5:0.0]' : '',
-        );
-      } catch (_) {}
-    }
   }
 
   Future<void> setQuality(int value) async {

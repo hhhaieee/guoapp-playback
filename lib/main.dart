@@ -64,10 +64,6 @@ Future<void> main() async {
   final rendering = Platform.isAndroid
       ? ', 渲染: ${await AppDevice.compatibleRendering() ? 'skia' : 'impeller'}'
       : '';
-  DiaryService.setAppInfo(
-    version: device.version,
-    platform: '${Platform.operatingSystem}$rendering',
-  );
   DiaryService.add(
     '[App] 应用启动，版本: ${device.version}, '
     '平台: ${Platform.operatingSystem}$rendering',
@@ -151,7 +147,6 @@ class _AppBootstrapState extends State<AppBootstrap>
         LocalFiles(Directory(path.join(support.path, 'store'))),
       );
       if (!mounted) return;
-      DiaryService.detailLogEnabled = local.playbackDetailLog;
       setState(() {
         store = local;
         repository.access = local;

@@ -224,18 +224,6 @@ class AppDevice {
     } catch (_) {}
   }
 
-  /// 调起系统分享面板分享纯文本（用于导出诊断日志）。
-  static Future<bool> shareText(String text, {String? subject}) async {
-    try {
-      return await channel.invokeMethod<bool>('shareText', {
-        'text': text,
-        if (subject != null) 'subject': subject,
-      }) ?? false;
-    } catch (_) {
-      return false;
-    }
-  }
-
   static Future<({int level, bool charging})?> battery() async {
     try {
       final data = await channel.invokeMapMethod<String, dynamic>('battery');

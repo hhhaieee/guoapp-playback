@@ -406,23 +406,6 @@ class MainActivity : FlutterActivity() {
                             setPlayerOrientation(call.argument<String>("mode") ?: "auto")
                             result.success(null)
                         }
-                        "shareText" -> {
-                            val text = call.argument<String>("text").orEmpty()
-                            val subject = call.argument<String>("subject")
-                            if (text.isEmpty()) {
-                                result.success(false)
-                            } else {
-                                val intent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, text)
-                                    if (subject != null) putExtra(Intent.EXTRA_SUBJECT, subject)
-                                }
-                                runCatching {
-                                    startActivity(Intent.createChooser(intent, subject ?: "分享"))
-                                    result.success(true)
-                                }.onFailure { result.success(false) }
-                            }
-                        }
                         "battery" -> result.success(runCatching { battery() }.getOrNull())
                         "playbackPower" -> result.success(runCatching { playbackPower() }.getOrNull())
                         "compatibleRendering" -> result.success(compatibleRendering())

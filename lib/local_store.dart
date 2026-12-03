@@ -45,7 +45,6 @@ const _backupFlags = {
   'deleteAfterManualExport',
   'televisionKeyboard',
   'historyTab',
-  'playbackDetailLog',
   'exploreBanner',
   'slidePages',
   'pureBlack',
@@ -575,7 +574,6 @@ class LocalStore extends ChangeNotifier {
     return _startupTabs.contains(value) ? value as String : 'explore';
   }
   bool get historyTab => _flag('historyTab', true);
-  bool get playbackDetailLog => _flag('playbackDetailLog', false);
   bool get exploreBanner => _flag('exploreBanner', true);
   bool get pureBlack => _flag('pureBlack', false);
   bool get blurCoversButton => _flag('blurCoversButton', true);
@@ -803,10 +801,6 @@ class LocalStore extends ChangeNotifier {
       _setting('televisionKeyboard', value);
   Future<void> setStartupTab(String value) => _setting('startupTab', value);
   Future<void> setHistoryTab(bool value) => _setting('historyTab', value);
-  Future<void> setPlaybackDetailLog(bool value) {
-    DiaryService.detailLogEnabled = value;
-    return _setting('playbackDetailLog', value);
-  }
   Future<void> setExploreBanner(bool value) => _setting('exploreBanner', value);
   Future<void> setSlidePages(bool value) => _setting('slidePages', value);
   Future<void> setPureBlack(bool value) => _setting('pureBlack', value);

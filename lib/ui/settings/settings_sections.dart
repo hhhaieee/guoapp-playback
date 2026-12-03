@@ -8,7 +8,6 @@ import '../../app_build.dart';
 import '../../app_device.dart';
 import '../../app_language.dart';
 import '../../core_bridge.dart';
-import '../../diary_service.dart';
 import '../../download_preferences.dart';
 import '../../local_store.dart';
 import '../../media_controls.dart';
@@ -780,47 +779,6 @@ class SettingsSection extends StatelessWidget {
           subtitle: '逐源探测可用性，定位卡在哪一步，可一键关闭异常源',
           icon: Icons.monitor_heart_outlined,
           onTap: () => open('数据源诊断', (_) => SourceDiagnosisView(store: store, open: open)),
-        ),
-        SwitchTile(
-          title: tr('播放诊断日志'),
-          subtitle: tr('版本、平台、当前线路和播放失败原因始终记录；开关只额外记录拖动与缓冲细节'),
-          value: store.playbackDetailLog,
-          onChanged: (value) => saveSetting(
-            context,
-            () => store.setPlaybackDetailLog(value),
-          ),
-        ),
-        SettingsTile(
-          title: tr('复制播放诊断日志'),
-          subtitle: tr('含版本、平台、当前线路和播放失败原因'),
-          icon: Icons.link_rounded,
-          onTap: () async {
-            await Clipboard.setData(
-              ClipboardData(text: DiaryService.playbackSummary),
-            );
-            if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(tr('诊断摘要已复制'))),
-              );
-            }
-          },
-        ),
-        SettingsTile(
-          title: tr('分享全量诊断日志'),
-          subtitle: tr('导出完整日志（含轮转与错误记录），直接调起系统分享'),
-          icon: Icons.share_rounded,
-          onTap: () async {
-            await DiaryService.refreshNativeLogs();
-            final ok = await AppDevice.shareText(
-              DiaryService.fullText,
-              subject: tr('播放诊断日志'),
-            );
-            if (!ok && context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(tr('无法调起系统分享'))),
-              );
-            }
-          },
         ),
         SettingsTile(
           title: tr('播放调试日记'),
