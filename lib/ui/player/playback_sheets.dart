@@ -108,7 +108,7 @@ class ActionButtonPicker extends StatelessWidget {
   static IconData iconOf(PlayerActionButton action) => switch (action) {
     PlayerActionButton.cast => Icons.cast_rounded,
     PlayerActionButton.pip => Icons.picture_in_picture_alt_rounded,
-    PlayerActionButton.none => Icons.cast_off_rounded,
+    PlayerActionButton.none => Icons.tv_rounded,
   };
 
   @override
@@ -140,17 +140,18 @@ class ActionButtonPicker extends StatelessWidget {
   Future<void> _pick(BuildContext context) async {
     final colors = Theme.of(context).colorScheme;
     final current = session.preferences.actionButton;
-    final box = context.findRenderObject() as RenderBox?;
-    final anchor = box != null
+    final renderBox = context.findRenderObject();
+    final media = MediaQuery.sizeOf(context);
+    final anchor = renderBox is RenderBox
         ? RelativeRect.fromRect(
-            box.localToGlobal(Offset.zero) & box.size,
-            Offset.zero & MediaQuery.sizeOf(context).size,
+            renderBox.localToGlobal(Offset.zero) & renderBox.size,
+            Offset.zero & media,
           )
         : RelativeRect.fromLTRB(
-            MediaQuery.sizeOf(context).width / 2,
-            MediaQuery.sizeOf(context).height / 2,
-            MediaQuery.sizeOf(context).width / 2,
-            MediaQuery.sizeOf(context).height / 2,
+            media.width / 2,
+            media.height / 2,
+            media.width / 2,
+            media.height / 2,
           );
     final picked = await showMenu<PlayerActionButton>(
       context: context,
