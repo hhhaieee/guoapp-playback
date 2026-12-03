@@ -305,14 +305,14 @@ class PlaybackSettingsList extends StatelessWidget {
                 ),
             ],
           ),
-          if (session.preferences.actionButton == PlayerActionButton.pip &&
-              onMiniWindow case final onMiniWindow?)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.picture_in_picture_alt_rounded),
-              title: Text(tr('小窗播放')),
-              onTap: onMiniWindow,
-            ),
+          if (session.preferences.actionButton == PlayerActionButton.pip)
+            if (onMiniWindow case final onMiniWindow?)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.picture_in_picture_alt_rounded),
+                title: Text(tr('小窗播放')),
+                onTap: onMiniWindow,
+              ),
           if (session.preferences.actionButton == PlayerActionButton.cast &&
               castSupported)
             ListTile(
