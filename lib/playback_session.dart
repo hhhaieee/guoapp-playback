@@ -309,6 +309,7 @@ class PlaybackSession extends ChangeNotifier {
   bool _online = false;
   bool _localFailure = false;
   bool _loginRequired = false;
+  bool _loggedBuffering = false;
   bool _closed = false;
   bool _acceptErrors = false;
   bool _foreground = true;
@@ -432,6 +433,13 @@ class PlaybackSession extends ChangeNotifier {
   double get _rate => _boosting ? store.playbackPreferences.boostSpeed : _speed;
 
   void _buffering(bool buffering) {
+    if (buffering != _loggedBuffering) {
+      _loggedBuffering = buffering;
+      DiaryService.addDetail(
+        '[Play][细节] ${buffering ? '开始缓冲' : '缓冲结束'} '
+        '位置=${player.state.position.inSeconds}s',
+      );
+    }
     _stallTimer?.cancel();
     if (buffering) {
       _stallTimer = Timer(const Duration(milliseconds: 500), () {
@@ -1069,6 +1077,12 @@ class PlaybackSession extends ChangeNotifier {
         await _limitCache(player, !_engaged);
         await _selectAudio(player, true);
         _plan = plan;
+        DiaryService.setPlaybackContext(
+          title: '${detail.drama.title} · ${detail.episodes[index].title}',
+          route: plan.routeCount > 1
+              ? '${plan.routeIndex + 1}/${plan.routeCount}'
+              : '1/1',
+        );
         installed = true;
         _acceptErrors = true;
         await player.open(
@@ -1104,7 +1118,9 @@ class PlaybackSession extends ChangeNotifier {
         } else {
           if (prepared != null) await _release(prepared.session);
           if (_current(ticket)) {
-            DiaryService.add('[Play] 无法播放：${_diagnostic(error)}');
+            final failure = _diagnostic(error);
+            DiaryService.setFailure(failure);
+            DiaryService.add('[Play] 无法播放：$failure');
             _loading = false;
             _localFailure = error is AppFailure && error.code == 'local_media';
             _loginRequired =
@@ -1603,7 +1619,10 @@ class PlaybackSession extends ChangeNotifier {
         danmaku.endSeek(succeeded ? target : player.state.position);
       }
     }
-    if (succeeded && ticket == _seekSequence) _watchSeek(target);
+    if (succeeded && ticket == _seekSequence) {
+      DiaryService.addDetail('[Play][细节] 拖动跳转 目标=${target.inSeconds}s');
+      _watchSeek(target);
+    }
     return succeeded;
   }
 

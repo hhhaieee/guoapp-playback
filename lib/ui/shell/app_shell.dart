@@ -133,6 +133,7 @@ class AppShellState extends State<AppShell> {
   final _scrollClock = Stopwatch()..start();
   var _scrollVelocity = VelocityTracker.withKind(PointerDeviceKind.touch);
   var _tab = AppTab.explore;
+  bool _startupTabApplied = false;
   var _headerFocused = false;
   FocusNode? _lastFocus;
   Timer? _exitWindow;
@@ -401,9 +402,18 @@ class AppShellState extends State<AppShell> {
       child: stack,
     );
     final television = AppScope.of(context).television;
+    if (!_startupTabApplied) {
+      _startupTabApplied = true;
+      final startup = AppTab.values.byName(widget.store.startupTab);
+      if (startup != AppTab.explore) _tab = startup;
+    }
     final tabs = _tabs;
-    // 搜索页通过右下角圆形按钮进入，不属于底部胶囊项，但仍是有效标签页。
-    if (_tab != AppTab.search && !tabs.contains(_tab)) _tab = AppTab.explore;
+    // 搜索/分类页不一定属于底部胶囊项，但仍是有效标签页（含作为启动页）。
+    if (_tab != AppTab.search &&
+        _tab != AppTab.find &&
+        !tabs.contains(_tab)) {
+      _tab = AppTab.explore;
+    }
     final covered = _navigator?.canPop() ?? false;
     return PopScope(
       canPop:

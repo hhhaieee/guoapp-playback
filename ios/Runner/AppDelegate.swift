@@ -130,6 +130,26 @@ private func notifyVolumeSessionWillActivate() {
             DispatchQueue.main.async { result(success) }
           }
           return
+        case "shareText":
+          let text = (arguments?["text"] as? String) ?? ""
+          guard !text.isEmpty, let presenter = self.keyWindow?.rootViewController else {
+            result(false)
+            return
+          }
+          var items: [Any] = [text]
+          if let subject = arguments?["subject"] as? String, !subject.isEmpty {
+            items.append(subject)
+          }
+          let activity = UIActivityViewController(activityItems: items, applicationActivities: nil)
+          if let popover = activity.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 0, height: 0)
+            popover.permittedArrowDirections = []
+          }
+          DispatchQueue.main.async {
+            presenter.present(activity, animated: true) { result(true) }
+          }
+          return
         default:
           break
         }

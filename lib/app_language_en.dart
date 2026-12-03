@@ -284,6 +284,11 @@ const englishTexts = <String, String>{
   '观看进度尚未保存，请检查存储空间后重试。':
       'Watch progress wasn\'t saved. Check storage space and try again.',
   '未分类': 'Uncategorized',
+  '启动时打开的页面': 'Page on launch',
+  '下次打开应用时默认进入的页面': 'Page to open by default next time',
+  '首页': 'Home',
+  '分类': 'Categories',
+  '备份启动页设置无效': 'Invalid startup page in backup',
   '搜索': 'Search',
   '账号登录': 'Account sign-in',
   '搜索联想': 'Search suggestions',
@@ -1038,6 +1043,17 @@ const englishTexts = <String, String>{
   '启动时发送随机编号、版本号、平台和所属版本，用于统计使用人数':
       'Sends a random ID, version, platform and build on launch to count users',
   '无法打开浏览器，链接已复制': 'Can\'t open the browser; link copied',
+  '播放诊断日志': 'Playback diagnostics log',
+  '版本、平台、当前线路和播放失败原因始终记录；开关只额外记录拖动与缓冲细节':
+      'Version, platform, current route and playback failures are always logged; the switch only adds seek and buffering details',
+  '复制播放诊断日志': 'Copy playback diagnostics',
+  '含版本、平台、当前线路和播放失败原因':
+      'Includes version, platform, current route and playback failures',
+  '分享全量诊断日志': 'Share full diagnostics log',
+  '导出完整日志（含轮转与错误记录），直接调起系统分享':
+      'Export the complete log (including rotated and error records) and open system share',
+  '诊断摘要已复制': 'Diagnostics summary copied',
+  '无法调起系统分享': 'Unable to open system share',
   '播放调试日记': 'Playback debug logs',
   '查看并复制应用运行与播放器的详细事件日志': 'View and copy detailed app and player event logs',
   '检查更新': 'Check for updates',

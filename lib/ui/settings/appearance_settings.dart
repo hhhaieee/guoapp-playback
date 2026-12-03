@@ -22,6 +22,13 @@ Map<String, String> get pageTransitionModes => {
   'scale': tr('缩放'),
 };
 
+Map<String, String> get startupPages => {
+  'explore': tr('首页'),
+  'search': tr('搜索'),
+  'find': tr('分类'),
+  'mine': tr('我的'),
+};
+
 Map<String, String> get displayModes => {
   'auto': tr('自动识别设备'),
   'television': tr('电视'),
@@ -56,6 +63,15 @@ class AppearanceSettings extends StatelessWidget {
       children: [
         GroupCard(
           children: [
+            ValueTile<String>(
+              title: tr('启动时打开的页面'),
+              subtitle: tr('下次打开应用时默认进入的页面'),
+              options: startupPages,
+              value: store.startupTab,
+              onChanged: (value) =>
+                  saveSetting(context, () => store.setStartupTab(value)),
+            ),
+            const Divider(indent: 16, endIndent: 16),
             SettingsTile(
               title: tr('语言'),
               subtitle: _languageLabel(store.language),

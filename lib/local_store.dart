@@ -21,6 +21,7 @@ const _settingsFile = 'settings.json';
 const _displayModes = {'auto', 'television', 'phone', 'pad', 'window'};
 const _themeModes = {'light', 'dark', 'system'};
 const _languages = {'system', 'zh', 'en'};
+const _startupTabs = {'explore', 'search', 'find', 'mine'};
 Map<String, String> get coverBlurLaunchModes => {
   'off': tr('关闭'),
   'adult': tr('仅限制级'),
@@ -44,6 +45,7 @@ const _backupFlags = {
   'deleteAfterManualExport',
   'televisionKeyboard',
   'historyTab',
+  'playbackDetailLog',
   'exploreBanner',
   'slidePages',
   'pureBlack',
@@ -568,7 +570,12 @@ class LocalStore extends ChangeNotifier {
   }
 
   bool get televisionKeyboard => _flag('televisionKeyboard', false);
+  String get startupTab {
+    final value = _settings['startupTab'];
+    return _startupTabs.contains(value) ? value as String : 'explore';
+  }
   bool get historyTab => _flag('historyTab', true);
+  bool get playbackDetailLog => _flag('playbackDetailLog', false);
   bool get exploreBanner => _flag('exploreBanner', true);
   bool get pureBlack => _flag('pureBlack', false);
   bool get blurCoversButton => _flag('blurCoversButton', true);
@@ -794,7 +801,12 @@ class LocalStore extends ChangeNotifier {
   );
   Future<void> setTelevisionKeyboard(bool value) =>
       _setting('televisionKeyboard', value);
+  Future<void> setStartupTab(String value) => _setting('startupTab', value);
   Future<void> setHistoryTab(bool value) => _setting('historyTab', value);
+  Future<void> setPlaybackDetailLog(bool value) {
+    DiaryService.detailLogEnabled = value;
+    return _setting('playbackDetailLog', value);
+  }
   Future<void> setExploreBanner(bool value) => _setting('exploreBanner', value);
   Future<void> setSlidePages(bool value) => _setting('slidePages', value);
   Future<void> setPureBlack(bool value) => _setting('pureBlack', value);
@@ -1509,6 +1521,7 @@ class LocalStore extends ChangeNotifier {
       'deleteAfterAutoExport': deleteAfterAutoExport,
       'deleteAfterManualExport': deleteAfterManualExport,
       'televisionKeyboard': televisionKeyboard,
+      'startupTab': startupTab,
       'sourceSwitches': _map(_settings['sourceSwitches']),
       'sourceOrder': sourceOrder,
       'modules': modules.where(validSourceId).toSet().toList(),
@@ -1550,6 +1563,10 @@ class LocalStore extends ChangeNotifier {
     }
     if (data.containsKey('forceLogin') && data['forceLogin'] is! bool) {
       throw FormatException(tr('备份登录设置无效'));
+    }
+    if (data.containsKey('startupTab') &&
+        !_startupTabs.contains(data['startupTab'])) {
+      throw FormatException(tr('备份启动页设置无效'));
     }
     if (_backupFlags.any(
       (key) => data.containsKey(key) && data[key] is! bool,
@@ -1642,6 +1659,8 @@ class LocalStore extends ChangeNotifier {
           'themeColor': color.name,
         for (final key in _backupFlags)
           if (data[key] case final bool value) key: value,
+        if (_startupTabs.contains(data['startupTab']))
+          'startupTab': data['startupTab'],
         if (data['sourceSwitches'] case final Map switches)
           'sourceSwitches': switches,
         if (data['sourceOrder'] case final List order) 'sourceOrder': order,
