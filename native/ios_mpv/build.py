@@ -63,6 +63,12 @@ def build() -> Path:
         raise SystemExit(f'iOS libmpv 构建器版本不符：{revision}')
     run('git', 'restore', '--', 'Makefile', 'cross-files', 'scripts', cwd=source)
 
+    # freedesktop.org 的 uchardet 源站常返回 503，改用内容完全相同的 Debian 镜像
+    # （两侧 tarball 的 SHA256 一致，下载器的校验不受影响）。
+    edit(source, 'downloads.lock',
+         'https://www.freedesktop.org/software/uchardet/releases/uchardet-0.0.8.tar.xz',
+         'https://deb.debian.org/debian/pool/main/u/uchardet/uchardet_0.0.8.orig.tar.xz')
+
     edit(source, 'Makefile', 'BINARIES="meson ninja cmake nasm"',
          'BINARIES="meson ninja cmake"')
     sdk_path = subprocess.check_output(
