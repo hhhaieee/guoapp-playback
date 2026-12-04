@@ -119,7 +119,11 @@ private func notifyVolumeSessionWillActivate() {
       player.allowsExternalPlayback = true
       player.usesExternalPlaybackWhileExternalScreenIsActive = true
       if let startMs = args["positionMs"] as? Double, startMs > 0 {
-        player.seek(to: CMTime(milliseconds: startMs), toleranceBefore: .zero, toleranceAfter: .zero)
+        player.seek(
+          to: CMTimeMakeWithSeconds(startMs / 1000, preferredTimescale: 600),
+          toleranceBefore: .zero,
+          toleranceAfter: .zero,
+        )
       }
       let controller = AirplayPlayerViewController()
       controller.player = player
