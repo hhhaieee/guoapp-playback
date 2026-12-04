@@ -635,6 +635,8 @@ const englishTexts = <String, String>{
   '投屏': 'Cast',
   '都不显示': 'Hide both',
   '控制栏附加按钮': 'Extra control button',
+  '选择播放器控制栏显示画中画或投屏按钮；选择不显示则彻底隐藏':
+      'Choose whether the player controls show a Picture-in-Picture or Cast button; "Hide both" removes the icon entirely',
   '投屏或画中画': 'Cast or Picture-in-Picture',
   '播放设置': 'Playback settings',
   '选择投屏设备': 'Choose a cast device',

@@ -22,6 +22,7 @@ import 'episode_grid.dart';
 import 'fade_presence.dart';
 import 'mini_player.dart';
 import 'playback_sheets.dart';
+import 'cast_page.dart';
 import 'playback_handle.dart';
 import 'player_home_button.dart';
 import 'player_lock.dart';
@@ -926,6 +927,23 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             ],
           ),
         ),
+        if (session.preferences.actionButton == PlayerActionButton.pip)
+          if (widget.onMiniWindow case final mini?)
+            IconButton(
+              onPressed: mini,
+              icon: const Icon(Icons.picture_in_picture_alt_rounded),
+              color: Colors.white,
+              tooltip: tr('画中画'),
+              style: IconButton.styleFrom(fixedSize: const Size.square(48)),
+            ),
+        if (session.preferences.actionButton == PlayerActionButton.cast)
+          IconButton(
+            onPressed: () => unawaited(startCast(context, session)),
+            icon: const Icon(Icons.cast_rounded),
+            color: Colors.white,
+            tooltip: tr('投屏'),
+            style: IconButton.styleFrom(fixedSize: const Size.square(48)),
+          ),
         FollowIcon(
           store: widget.store,
           drama: session.detail.drama,

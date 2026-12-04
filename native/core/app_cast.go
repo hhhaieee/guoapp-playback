@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"golang.org/x/net/html/charset"
+	"golang.org/x/net/ipv4"
 )
 
 type castDevice struct {
@@ -74,30 +75,55 @@ func castLocation(packet []byte) string {
 	return ""
 }
 
+type castBinding struct {
+	ip net.IP
+	// 多播出口接口。iOS 上必须显式设置 IP_MULTICAST_IF，否则内核按默认路由
+	// 选接口（可能是蜂窝），M-SEARCH 发不到 Wi-Fi 局域网，设备永远收不到。
+	ifi *net.Interface
+}
+
 func castSearchLocations(ctx context.Context) []string {
-	bind := []net.IP{nil}
-	if addresses, err := net.InterfaceAddrs(); err == nil {
-		for _, address := range addresses {
-			if network, ok := address.(*net.IPNet); ok {
-				if ip := network.IP.To4(); ip != nil && !ip.IsLoopback() {
-					bind = append(bind, ip)
+	// 默认绑定 0.0.0.0，交给内核选接口，作为兜底。
+	bindings := []castBinding{{}}
+	if interfaces, err := net.Interfaces(); err == nil {
+		for index := range interfaces {
+			ifi := &interfaces[index]
+			if ifi.Flags&net.FlagUp == 0 || ifi.Flags&net.FlagLoopback != 0 {
+				continue
+			}
+			addrs, err := ifi.Addrs()
+			if err != nil {
+				continue
+			}
+			for _, address := range addrs {
+				if network, ok := address.(*net.IPNet); ok {
+					if ip := network.IP.To4(); ip != nil && !ip.IsLoopback() {
+						bindings = append(bindings, castBinding{ip: ip, ifi: ifi})
+					}
 				}
 			}
 		}
 	}
-	// 部分电视/盒子响应较慢，给足 5 秒并多发几轮 M-SEARCH，避免漏设备。
-	deadline := time.Now().Add(5 * time.Second)
-	target := &net.UDPAddr{IP: net.IPv4(239, 255, 255, 250), Port: 1900}
+	// 部分电视/盒子响应较慢，给足 6 秒并多发几轮 M-SEARCH，避免漏设备。
+	deadline := time.Now().Add(6 * time.Second)
+	multicast := &net.UDPAddr{IP: net.IPv4(239, 255, 255, 250), Port: 1900}
 	var mu sync.Mutex
 	var group sync.WaitGroup
 	found := map[string]bool{}
-	for _, ip := range bind {
-		conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip})
+	for _, binding := range bindings {
+		conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: binding.ip})
 		if err != nil {
 			continue
 		}
+		if binding.ifi != nil {
+			// 关键：把多播出口锁到这块网卡（通常是 Wi-Fi），否则 iOS 上内核
+			// 可能按默认路由走蜂窝，M-SEARCH 发不到局域网。
+			if packet := ipv4.NewPacketConn(conn); packet != nil {
+				_ = packet.SetMulticastInterface(binding.ifi)
+			}
+		}
 		group.Add(1)
-		go func() {
+		go func(conn *net.UDPConn) {
 			defer group.Done()
 			defer conn.Close()
 			stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Now()) })
@@ -105,7 +131,7 @@ func castSearchLocations(ctx context.Context) []string {
 			_ = conn.SetReadDeadline(deadline)
 			for range 3 {
 				for _, search := range castSearchTargets {
-					_, _ = conn.WriteToUDP(castSearch(search), target)
+					_, _ = conn.WriteToUDP(castSearch(search), multicast)
 				}
 				time.Sleep(400 * time.Millisecond)
 			}
@@ -121,7 +147,7 @@ func castSearchLocations(ctx context.Context) []string {
 					mu.Unlock()
 				}
 			}
-		}()
+		}(conn)
 	}
 	group.Wait()
 	locations := make([]string, 0, len(found))
