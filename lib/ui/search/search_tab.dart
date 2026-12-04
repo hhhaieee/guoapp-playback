@@ -43,6 +43,11 @@ class SearchTabState extends State<SearchTab> {
   List<RankingItem> _hot = const [];
   int _hotGeneration = 0;
 
+  // 搜索联想（预先判断）
+  List<String> _suggestions = const [];
+  Timer? _debounce;
+  int _suggestion = 0;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -80,6 +85,9 @@ class SearchTabState extends State<SearchTab> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
+    _suggestion++;
+    unawaited(_repository.cancelSuggestions());
     _results?.dispose();
     if (widget.feed == null) _explore?.dispose();
     _controller.dispose();
@@ -94,15 +102,95 @@ class SearchTabState extends State<SearchTab> {
     if (query.trim().isEmpty) {
       _results?.dispose();
       _results = null;
+      _debounce?.cancel();
+      _suggestion++;
+      _suggestions = const [];
       if (_submitted.isNotEmpty) {
         _submitted = '';
         _controller.clear();
-        setState(() {});
       }
+      setState(() {});
       _focus.requestFocus();
       return;
     }
     _submit(query);
+  }
+
+  /// 输入时请求联想词，250ms 防抖 + 竞态保护，避免快速输入串结果。
+  void _changed(String text) {
+    _debounce?.cancel();
+    final query = text.trim();
+    final generation = ++_suggestion;
+    final source = SourceSite.byId(widget.store.source);
+    if (query.isEmpty || !source.searchSuggestions) {
+      setState(() => _suggestions = const []);
+      return;
+    }
+    _debounce = Timer(const Duration(milliseconds: 250), () async {
+      try {
+        final items = await _repository.suggestions(source.id, query);
+        if (mounted && generation == _suggestion) {
+          setState(() => _suggestions = items);
+        }
+      } catch (_) {}
+    });
+  }
+
+  /// 把联想词里命中的查询片段标成主题色并加粗，与官方搜索页一致。
+  Widget _highlight(String item) {
+    final keyword = _controller.text.trim();
+    final theme = Theme.of(context);
+    final base = theme.textTheme.bodyLarge;
+    if (keyword.isEmpty) return Text(item, style: base);
+    final lower = item.toLowerCase();
+    final needle = keyword.toLowerCase();
+    final spans = <TextSpan>[];
+    var start = 0;
+    while (start < item.length) {
+      final found = lower.indexOf(needle, start);
+      if (found < 0) {
+        spans.add(TextSpan(text: item.substring(start)));
+        break;
+      }
+      if (found > start) spans.add(TextSpan(text: item.substring(start, found)));
+      spans.add(TextSpan(
+        text: item.substring(found, found + keyword.length),
+        style: TextStyle(
+          color: theme.colorScheme.primary,
+          fontWeight: FontWeight.w700,
+        ),
+      ));
+      start = found + keyword.length;
+    }
+    return RichText(
+      text: TextSpan(
+        style: base?.copyWith(color: theme.colorScheme.onSurface),
+        children: spans,
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+
+  /// 联想词列表：键盘输入但尚未提交时显示，替代默认首页资源。
+  Widget _suggestionsBody(BuildContext context, double inset, bool television) {
+    return ListView(
+      key: const ValueKey('suggest'),
+      padding: EdgeInsets.fromLTRB(
+        television ? televisionInset : inset,
+        8,
+        television ? televisionInset : inset,
+        8,
+      ),
+      children: [
+        for (final item in _suggestions)
+          ListTile(
+            leading: const Icon(Icons.search_rounded),
+            title: _highlight(item),
+            onTap: () => _submit(item),
+          ),
+      ],
+    );
   }
 
   void _submit(String text) {
@@ -127,7 +215,12 @@ class SearchTabState extends State<SearchTab> {
       if (mounted) setState(() {});
     });
     unawaited(results.reload());
-    setState(() => _submitted = query);
+    _debounce?.cancel();
+    _suggestion++;
+    setState(() {
+      _submitted = query;
+      _suggestions = const [];
+    });
   }
 
   void _open(Drama drama) => unawaited(
@@ -174,6 +267,7 @@ class SearchTabState extends State<SearchTab> {
               hint: '搜索短剧 / 演员',
               controller: _controller,
               focusNode: _focus,
+              onChanged: _changed,
               onSubmitted: _submit,
             ),
           ),
@@ -182,7 +276,9 @@ class SearchTabState extends State<SearchTab> {
             onPressed: () {
               if (_controller.text.isNotEmpty) {
                 _controller.clear();
-                setState(() {});
+                _debounce?.cancel();
+                _suggestion++;
+                setState(() => _suggestions = const []);
                 _focus.requestFocus();
               } else {
                 widget.onCancel?.call();
@@ -226,6 +322,9 @@ class SearchTabState extends State<SearchTab> {
                     // setSource 完成后 store.source 已是新资源，_runSearch 会用它重建目录。
                     if (_submitted.isNotEmpty) {
                       _runSearch(_submitted);
+                    } else if (_controller.text.trim().isNotEmpty) {
+                      // 正在输入：按新站源重新取联想词。
+                      _changed(_controller.text);
                     }
                     unawaited(_loadHot());
                   }).catchError((Object _) {}),
@@ -239,6 +338,10 @@ class SearchTabState extends State<SearchTab> {
   }
 
   Widget _body(BuildContext context, double inset, bool television) {
+    // 正在输入且尚未提交时优先显示联想词。
+    if (_suggestions.isNotEmpty && _controller.text.trim() != _submitted) {
+      return _suggestionsBody(context, inset, television);
+    }
     final results = _results;
     if (results != null) return _resultsBody(context, inset, television);
     return _homeFeed(context, inset, television);
