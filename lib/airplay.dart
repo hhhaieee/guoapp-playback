@@ -19,7 +19,6 @@ class AirPlay {
   static bool get supported => defaultTargetPlatform == TargetPlatform.iOS;
 
   final _events = StreamController<String>.broadcast();
-  StreamSubscription<dynamic>? _subscription;
 
   Stream<String> get events => _events.stream;
 
@@ -27,7 +26,7 @@ class AirPlay {
   void _ensureListening() {
     if (_listening) return;
     _listening = true;
-    _subscription = _channel.setMethodCallHandler((call) async {
+    _channel.setMethodCallHandler((call) async {
       if (call.method == 'ended' || call.method == 'dismissed') {
         _events.add(call.method);
       }
