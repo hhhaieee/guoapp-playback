@@ -737,6 +737,14 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 _icon(Icons.cast_rounded, tr('投屏'), () {
                   unawaited(startCast(context, _session));
                 }),
+              FollowIcon(
+                store: widget.store,
+                drama: session.detail.drama,
+                color: Colors.white,
+                activeColor: Theme.of(context).colorScheme.primaryFixedDim,
+                size: 22,
+                extent: 44,
+              ),
               _icon(Icons.settings_rounded, tr('播放设置'), _openSettings),
             ],
           ),
