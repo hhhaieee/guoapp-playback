@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core_bridge.dart';
@@ -6,6 +8,7 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../app_scope.dart';
 import '../player/playback_launcher.dart';
+import '../shell/app_shell.dart';
 import '../widgets/drama_tile.dart';
 import '../widgets/follow_button.dart';
 import 'search_page.dart';

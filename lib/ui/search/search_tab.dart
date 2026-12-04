@@ -11,6 +11,7 @@ import '../../ranking_models.dart';
 import '../../source_catalog.dart';
 import '../app_scope.dart';
 import '../player/playback_launcher.dart';
+import '../shell/app_shell.dart';
 import 'aggregate_search_page.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/drama_grid.dart';
