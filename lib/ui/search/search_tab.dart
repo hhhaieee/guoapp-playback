@@ -11,6 +11,7 @@ import '../../ranking_models.dart';
 import '../../source_catalog.dart';
 import '../app_scope.dart';
 import '../player/playback_launcher.dart';
+import 'aggregate_search_page.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/follow_button.dart';
@@ -197,6 +198,20 @@ class SearchTabState extends State<SearchTab> {
     final query = text.trim();
     if (query.isEmpty) return;
     unawaited(widget.store.rememberSearch(query).catchError((Object _) {}));
+    if (widget.store.aggregateSearch) {
+      // 聚合模式：跳到分组结果页，按站点展示各自的搜索结果。
+      unawaited(
+        openPage<void>(
+          context,
+          (_) => AggregateSearchPage(
+            store: widget.store,
+            query: query,
+            sources: _aggregateSources(),
+          ),
+        ),
+      );
+      return;
+    }
     _runSearch(query);
   }
 
@@ -204,51 +219,18 @@ class SearchTabState extends State<SearchTab> {
   List<SourceSite> _aggregateSources() => widget.store.sources.toList();
 
   /// 以当前资源（站源）执行搜索。切源后复用它重新搜索同一个目标。
-  /// 聚合开关开启时并行搜索所有可用站源并汇总去重。
+  /// 聚合模式的结果由 AggregateSearchPage 按站点分组展示，不走这里。
   void _runSearch(String query) {
     _controller.text = query;
     _focus.unfocus();
     _results?.dispose();
-    final aggregate = widget.store.aggregateSearch;
-    late final DramaFeed results;
-    if (aggregate) {
-      final sources = _aggregateSources();
-      results = _results = DramaFeed(
-        load: (page, force) async {
-          if (page > 1 || sources.isEmpty) {
-            return CatalogPage([], hasMore: false, page: 1);
-          }
-          final pages = await Future.wait(
-            sources.map(
-              (site) => _repository
-                  .catalog(site.id, query: query, page: 1, force: force)
-                  .catchError((Object _) => CatalogPage([])),
-            ),
-          );
-          final seen = <String>{};
-          final merged = <Drama>[];
-          String warning = '';
-          for (final page in pages) {
-            for (final drama in page.items) {
-              final key = '${drama.source}:${drama.id}';
-              if (seen.add(key)) merged.add(drama);
-            }
-            if (warning.isEmpty && page.warning.isNotEmpty) {
-              warning = page.warning;
-            }
-          }
-          return CatalogPage(merged, hasMore: false, warning: warning);
-        },
-      );
-    } else {
-      final catalog = SourceCatalog(
-        _repository,
-        SourceSite.byId(widget.store.source),
-      );
-      results = _results = DramaFeed(
-        load: (page, _) => catalog.search(query, page: page),
-      );
-    }
+    final catalog = SourceCatalog(
+      _repository,
+      SourceSite.byId(widget.store.source),
+    );
+    final results = _results = DramaFeed(
+      load: (page, _) => catalog.search(query, page: page),
+    );
     results.addListener(() {
       if (mounted) setState(() {});
     });
@@ -381,7 +363,16 @@ class SearchTabState extends State<SearchTab> {
 
   void _toggleAggregate(bool value) {
     unawaited(widget.store.setAggregateSearch(value));
-    if (_submitted.isNotEmpty) _runSearch(_submitted);
+    if (value) {
+      // 切到聚合：清掉当前标签内的单站结果，避免与新模式的分组结果混淆。
+      _results?.dispose();
+      _results = null;
+      _submitted = '';
+      _controller.clear();
+    } else if (_submitted.isNotEmpty) {
+      // 切回单站：用已提交的关键词恢复本标签内的单站搜索。
+      _runSearch(_submitted);
+    }
     setState(() {});
   }
 

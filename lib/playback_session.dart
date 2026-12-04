@@ -98,6 +98,9 @@ class PlaybackSession extends ChangeNotifier {
     store.addListener(_accessChanged);
     store.addListener(_syncDanmakuOptions);
     store.addListener(_syncMedia);
+    _lastAutoPip = store.playbackPreferences.autoPictureInPicture;
+    _lastBackground = store.playbackPreferences.backgroundPlayback;
+    store.addListener(_syncLeaveBehavior);
     if (Platform.isIOS && !kReleaseMode) {
       for (final target in [_player, ?_standby]) {
         _mpvLogSubscriptions.add(
@@ -489,6 +492,25 @@ class PlaybackSession extends ChangeNotifier {
   bool get _backgroundPlayback => store.playbackPreferences.backgroundPlayback;
 
   bool get _videoHidden => Platform.isIOS && !_visible && _backgroundPlayback;
+
+  // 「离开应用后」三选一（离开即暂停 / 后台播放 / 自动画中画）在设置页修改时，
+  // 必须让播放页重新 _sync()，否则画中画的 autoEnter 停留在旧值：例如之前选过
+  // 「自动画中画」，改成「后台播放」后不重新同步，划掉应用仍被系统自动拉起画中画。
+  bool _lastAutoPip = false;
+  bool _lastBackground = false;
+
+  void _syncLeaveBehavior() {
+    if (_closed) return;
+    final pip = store.playbackPreferences.autoPictureInPicture;
+    final background = store.playbackPreferences.backgroundPlayback;
+    if (pip == _lastAutoPip && background == _lastBackground) {
+      // 首次注册时记录初值，仍需让播放页据当前值同步一次。
+      return;
+    }
+    _lastAutoPip = pip;
+    _lastBackground = background;
+    _notify();
+  }
 
   void _syncMedia() {
     if (_closed) return;
@@ -1956,6 +1978,7 @@ class PlaybackSession extends ChangeNotifier {
     store.removeListener(_accessChanged);
     store.removeListener(_syncDanmakuOptions);
     store.removeListener(_syncMedia);
+    store.removeListener(_syncLeaveBehavior);
     MediaControls.instance.release(this);
     _saveTimer?.cancel();
     _healthTimer?.cancel();
