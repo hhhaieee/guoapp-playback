@@ -38,6 +38,10 @@ func (engine *nativeEngine) sourceList() []nativeSourceInfo {
 		_, warningSearch := providerAs[WarningSearcher](p)
 		info.Search = search || warningSearch
 		_, info.Suggestions = providerAs[Suggester](p)
+		// 红果由宿主提供原生搜索联想兜底，即使站源脚本未声明能力也始终开启联想词。
+		if id == "hongguo" {
+			info.Suggestions = true
+		}
 		_, info.Recommendations = providerAs[Recommender](p)
 		_, info.Danmaku = providerAs[DanmakuProvider](p)
 		_, info.Devices = providerAs[DeviceProvider](p)

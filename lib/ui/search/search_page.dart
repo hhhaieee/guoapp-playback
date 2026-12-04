@@ -116,6 +116,44 @@ class _SearchPageState extends State<SearchPage> {
     (_) => DetailPage(store: widget.store, drama: drama),
   );
 
+  /// 把联想词里命中的查询片段标成主题色并加粗，与官方搜索页的联想高亮一致。
+  Widget _highlight(String item) {
+    final keyword = _controller.text.trim();
+    final theme = Theme.of(context);
+    final base = theme.textTheme.bodyLarge;
+    if (keyword.isEmpty) return Text(item, style: base);
+    final lower = item.toLowerCase();
+    final needle = keyword.toLowerCase();
+    final spans = <TextSpan>[];
+    var start = 0;
+    while (start < item.length) {
+      final found = lower.indexOf(needle, start);
+      if (found < 0) {
+        spans.add(TextSpan(text: item.substring(start)));
+        break;
+      }
+      if (found > start) spans.add(TextSpan(text: item.substring(start, found)));
+      spans.add(TextSpan(
+        text: item.substring(found, found + keyword.length),
+        style: TextStyle(
+          color: theme.colorScheme.primary,
+          fontWeight: FontWeight.w700,
+        ),
+      ));
+      start = found + keyword.length;
+    }
+    return RichText(
+      text: TextSpan(
+        style: base?.copyWith(
+          color: Theme.of(context).colorScheme.onSurface,
+        ),
+        children: spans,
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final field = SearchField(
@@ -180,7 +218,7 @@ class _SearchPageState extends State<SearchPage> {
                 builder: (focusNode) => ListTile(
                   focusNode: focusNode,
                   leading: const Icon(Icons.search_rounded),
-                  title: Text(item),
+                  title: _highlight(item),
                   onTap: () => _submit(item),
                 ),
               ),
