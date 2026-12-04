@@ -200,18 +200,56 @@ class SearchTabState extends State<SearchTab> {
     _runSearch(query);
   }
 
+  /// 聚合模式：所有可用站源（单个源搜索失败会被忽略，不影响其它源）。
+  List<SourceSite> _aggregateSources() => widget.store.sources.toList();
+
   /// 以当前资源（站源）执行搜索。切源后复用它重新搜索同一个目标。
+  /// 聚合开关开启时并行搜索所有可用站源并汇总去重。
   void _runSearch(String query) {
     _controller.text = query;
     _focus.unfocus();
     _results?.dispose();
-    final catalog = SourceCatalog(
-      _repository,
-      SourceSite.byId(widget.store.source),
-    );
-    final results = _results = DramaFeed(
-      load: (page, _) => catalog.search(query, page: page),
-    )..addListener(() {
+    final aggregate = widget.store.aggregateSearch;
+    late final DramaFeed results;
+    if (aggregate) {
+      final sources = _aggregateSources();
+      results = _results = DramaFeed(
+        load: (page, force) async {
+          if (page > 1 || sources.isEmpty) {
+            return CatalogPage([], hasMore: false, page: 1);
+          }
+          final pages = await Future.wait(
+            sources.map(
+              (site) => _repository
+                  .catalog(site.id, query: query, page: 1, force: force)
+                  .catchError((Object _) => CatalogPage([])),
+            ),
+          );
+          final seen = <String>{};
+          final merged = <Drama>[];
+          String warning = '';
+          for (final page in pages) {
+            for (final drama in page.items) {
+              final key = '${drama.source}:${drama.id}';
+              if (seen.add(key)) merged.add(drama);
+            }
+            if (warning.isEmpty && page.warning.isNotEmpty) {
+              warning = page.warning;
+            }
+          }
+          return CatalogPage(merged, hasMore: false, warning: warning);
+        },
+      );
+    } else {
+      final catalog = SourceCatalog(
+        _repository,
+        SourceSite.byId(widget.store.source),
+      );
+      results = _results = DramaFeed(
+        load: (page, _) => catalog.search(query, page: page),
+      );
+    }
+    results.addListener(() {
       if (mounted) setState(() {});
     });
     unawaited(results.reload());
@@ -244,7 +282,8 @@ class SearchTabState extends State<SearchTab> {
         child: Column(
           children: [
             _header(),
-            _sources(),
+            _aggregateSwitch(),
+            if (!widget.store.aggregateSearch) _sources(),
             Expanded(
               child: ListenableBuilder(
                 listenable: Listenable.merge([_explore!, widget.store]),
@@ -289,6 +328,61 @@ class SearchTabState extends State<SearchTab> {
         ],
       ),
     );
+  }
+
+  /// 聚合搜索开关卡片：一次搜索所有站点和片源。
+  Widget _aggregateSwitch() {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final enabled = widget.store.aggregateSearch;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+      child: Material(
+        color: colors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => _toggleAggregate(!enabled),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '聚合搜索',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '同时搜所有站点和片源',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Switch(
+                  value: enabled,
+                  onChanged: _toggleAggregate,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _toggleAggregate(bool value) {
+    unawaited(widget.store.setAggregateSearch(value));
+    if (_submitted.isNotEmpty) _runSearch(_submitted);
+    setState(() {});
   }
 
   Widget _sources() {
