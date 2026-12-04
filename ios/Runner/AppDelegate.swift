@@ -7,6 +7,7 @@ import AVKit
 import CoreMedia
 import MediaPlayer
 import LocalAuthentication
+import Network
 
 /// 播放器/画中画激活 .playback 会话时广播：会话切换会让 outputVolume 跳变，
 /// 这不是用户按音量键。VolumeKeyWatcher 据此开静默窗口吞掉跳变，避免刚进
@@ -56,6 +57,47 @@ private func notifyVolumeSessionWillActivate() {
     if volumeView.superview == nil { keyWindow?.addSubview(volumeView) }
     let slider = volumeView.subviews.first { $0 is UISlider } as? UISlider
     slider?.value = min(max(value, 0), 1)
+  }
+
+  /// 触发 iOS 本地网络授权弹窗。系统只在 App 首次用系统网络 API 访问局域网时
+  /// 弹框，Go 层 BSD socket 的 SSDP 多播不会触发；因此在投屏搜索前主动探测一次。
+  /// 用 Bonjour 浏览 + NWConnection 双保险，确保系统弹出授权框（仅首次）。
+  private static var localNetworkBrowser: NetServiceBrowser?
+  private static var localNetworkProbe: NWConnection?
+  static func requestLocalNetworkPermission() {
+    // Bonjour 浏览是最可靠的本地网络授权触发方式。
+    if localNetworkBrowser == nil {
+      let browser = NetServiceBrowser()
+      browser.searchForServices(ofType: "_services._dns-sd._udp.", inDomain: "local.")
+      localNetworkBrowser = browser
+    }
+    // 再向本地多播地址发一个探测包兜底。
+    guard localNetworkProbe == nil else { return }
+    let connection = NWConnection(
+      host: NWEndpoint.Host("239.255.255.250"),
+      port: NWEndpoint.Port(integerLiteral: 1900),
+      using: .udp,
+    )
+    localNetworkProbe = connection
+    connection.stateUpdateHandler = { state in
+      switch state {
+      case .ready:
+        connection.send(
+          content: Data("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: ssdp:all\r\n\r\n".utf8),
+          completion: .contentProcessed { _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+              connection.cancel()
+              localNetworkProbe = nil
+            }
+          },
+        )
+      case .failed, .cancelled:
+        DispatchQueue.main.async { localNetworkProbe = nil }
+      default:
+        break
+      }
+    }
+    connection.start(queue: .main)
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
@@ -129,6 +171,13 @@ private func notifyVolumeSessionWillActivate() {
           biometricContext.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, _ in
             DispatchQueue.main.async { result(success) }
           }
+          return
+        case "requestLocalNetwork":
+          // iOS 14+ 本地网络权限只能由系统网络 API 触发弹窗；Go 层的 BSD UDP
+          // 多播不会触发，导致投屏发现被静默丢弃。这里用 NWConnection 向本地
+          // 网段发一个探测包，强制系统弹出授权框（仅首次，之后系统记住选择）。
+          Self.requestLocalNetworkPermission()
+          result(true)
           return
         default:
           break

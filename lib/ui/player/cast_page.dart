@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../../app_device.dart';
 import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../media_controls.dart';
@@ -70,6 +71,8 @@ class _CastDevicesState extends State<_CastDevices> {
       _searching = true;
       _error = null;
     });
+    // iOS 14+：先触发本地网络授权弹窗，否则 Go 层 SSDP 多播会被系统静默丢弃。
+    await AppDevice.requestLocalNetwork();
     try {
       final devices = await widget.repository.castDevices();
       if (mounted) setState(() => _devices = devices);

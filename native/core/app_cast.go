@@ -58,7 +58,7 @@ var castSearchTargets = []string{
 }
 
 func castSearch(target string) []byte {
-	return []byte("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: " + target + "\r\n\r\n")
+	return []byte("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 3\r\nST: " + target + "\r\n\r\n")
 }
 
 func castLocation(packet []byte) string {
@@ -85,7 +85,8 @@ func castSearchLocations(ctx context.Context) []string {
 			}
 		}
 	}
-	deadline := time.Now().Add(3 * time.Second)
+	// 部分电视/盒子响应较慢，给足 5 秒并多发几轮 M-SEARCH，避免漏设备。
+	deadline := time.Now().Add(5 * time.Second)
 	target := &net.UDPAddr{IP: net.IPv4(239, 255, 255, 250), Port: 1900}
 	var mu sync.Mutex
 	var group sync.WaitGroup
@@ -102,12 +103,13 @@ func castSearchLocations(ctx context.Context) []string {
 			stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Now()) })
 			defer stop()
 			_ = conn.SetReadDeadline(deadline)
-			for range 2 {
+			for range 3 {
 				for _, search := range castSearchTargets {
 					_, _ = conn.WriteToUDP(castSearch(search), target)
 				}
+				time.Sleep(400 * time.Millisecond)
 			}
-			buffer := make([]byte, 4096)
+			buffer := make([]byte, 8192)
 			for {
 				size, _, err := conn.ReadFromUDP(buffer)
 				if err != nil {

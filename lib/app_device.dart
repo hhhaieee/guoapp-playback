@@ -50,6 +50,16 @@ class AppDevice {
     }
   }
 
+  /// iOS 14+：主动触发一次本地网络授权弹窗，供投屏 SSDP 发现使用。
+  /// 系统只在 App 用系统网络 API 访问局域网时弹框，Go 层 BSD socket 不会触发，
+  /// 导致权限从未授予、多播被丢弃。应在投屏搜索前调用。
+  static Future<void> requestLocalNetwork() async {
+    if (defaultTargetPlatform != TargetPlatform.iOS) return;
+    try {
+      await channel.invokeMethod<bool>('requestLocalNetwork');
+    } catch (_) {}
+  }
+
   static Future<bool> compatibleRendering() async {
     if (defaultTargetPlatform != TargetPlatform.android) return false;
     try {

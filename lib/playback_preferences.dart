@@ -161,7 +161,7 @@ class PlaybackPreferences {
     this.desktopBindings = const DesktopPlayerBindings(),
     this.prebufferSize = PrebufferSize.off,
     this.removeAds = true,
-    this.actionButton = PlayerActionButton.cast,
+    this.actionButton = PlayerActionButton.pip,
   });
 
   final double speed;
@@ -319,7 +319,7 @@ class PlaybackPreferences {
     if (!desktopBindings.isDefault) 'desktopBindings': desktopBindings.toJson(),
     'prebufferSize': prebufferSize.name,
     'removeAds': removeAds,
-    if (actionButton != PlayerActionButton.cast) 'actionButton': actionButton.name,
+    if (actionButton != PlayerActionButton.pip) 'actionButton': actionButton.name,
   };
 
   factory PlaybackPreferences.fromJson(Map<String, dynamic> value) {
@@ -396,7 +396,7 @@ class PlaybackPreferences {
       removeAds: value['removeAds'] as bool? ?? true,
       actionButton:
           PlayerActionButton.values.asNameMap()[value['actionButton']] ??
-          PlayerActionButton.cast,
+          PlayerActionButton.pip,
     );
   }
 }

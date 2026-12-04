@@ -748,7 +748,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     final speed = '${_session.speed}x';
-    var room = width - _iconSlot * 5 - 8 - _textWidth(clock, clockStyle);
+    var room = width - _iconSlot * 4 - 8 - _textWidth(clock, clockStyle);
     bool fits(double slot) {
       if (room < slot) {
         room = 0;
@@ -766,6 +766,12 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     final showFit = !_session.audio && fits(_iconSlot);
     final showSleep = fits(_iconSlot);
     final showBackground = MediaControls.supported && fits(_iconSlot);
+    final actionButton = _session.preferences.actionButton;
+    final wantMini =
+        actionButton == PlayerActionButton.pip && widget.onMiniWindow != null;
+    final wantCast = actionButton == PlayerActionButton.cast && castSupported;
+    final showMiniWindow = wantMini && fits(_iconSlot);
+    final showCast = wantCast && fits(_iconSlot);
     return Row(
       children: [
         _icon(
@@ -864,15 +870,17 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
               () => _session.toggleMute(),
             ),
           ),
-        ActionButtonPicker(
-          session: _session,
-          size: _iconSlot,
-          onMiniWindow: widget.onMiniWindow,
-          onCast: () {
+        if (showMiniWindow)
+          _icon(
+            Icons.picture_in_picture_alt_rounded,
+            tr('画中画'),
+            widget.onMiniWindow,
+          ),
+        if (showCast)
+          _icon(Icons.cast_rounded, tr('投屏'), () {
             _close();
             unawaited(startCast(context, _session));
-          },
-        ),
+          }),
         if (showWide)
           _icon(
             Icons.width_wide_rounded,

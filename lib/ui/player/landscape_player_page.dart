@@ -726,11 +726,17 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               if (PlayerHomeButton.available(context))
                 const PlayerHomeButton(size: 44),
               const Spacer(),
-              ActionButtonPicker(
-                session: _session,
-                onMiniWindow: widget.onMiniWindow,
-                onCast: () => unawaited(startCast(context, _session)),
-              ),
+              if (_session.preferences.actionButton == PlayerActionButton.pip)
+                if (widget.onMiniWindow case final onMiniWindow?)
+                  _icon(
+                    Icons.picture_in_picture_alt_rounded,
+                    tr('小窗'),
+                    onMiniWindow,
+                  ),
+              if (_session.preferences.actionButton == PlayerActionButton.cast)
+                _icon(Icons.cast_rounded, tr('投屏'), () {
+                  unawaited(startCast(context, _session));
+                }),
               _icon(Icons.settings_rounded, tr('播放设置'), _openSettings),
             ],
           ),
@@ -886,11 +892,17 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 ),
               const SizedBox(width: 4),
               if (session.danmakuSupported) _danmakuButton(context),
-              ActionButtonPicker(
-                session: _session,
-                onMiniWindow: widget.onMiniWindow,
-                onCast: () => unawaited(startCast(context, _session)),
-              ),
+              if (_session.preferences.actionButton == PlayerActionButton.pip)
+                if (widget.onMiniWindow case final onMiniWindow?)
+                  _icon(
+                    Icons.picture_in_picture_alt_rounded,
+                    tr('小窗'),
+                    onMiniWindow,
+                  ),
+              if (_session.preferences.actionButton == PlayerActionButton.cast)
+                _icon(Icons.cast_rounded, tr('投屏'), () {
+                  unawaited(startCast(context, _session));
+                }),
               _icon(
                 Icons.settings_rounded,
                 tr('播放设置'),

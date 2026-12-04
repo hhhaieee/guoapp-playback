@@ -300,6 +300,17 @@ class SettingsSection extends StatelessWidget {
       if (!television)
         SettingsCard(
           children: [
+            ValueTile<PlayerActionButton>(
+              title: tr('控制栏附加按钮'),
+              subtitle: tr('选择播放器控制栏显示画中画或投屏按钮；选择不显示则彻底隐藏'),
+              options: {
+                for (final action in PlayerActionButton.values)
+                  action: action.label,
+              },
+              value: preferences.actionButton,
+              onChanged: (value) =>
+                  savePreferences(preferences.copyWith(actionButton: value)),
+            ),
             ValueTile<PrebufferSize>(
               title: tr('长视频预缓冲'),
               subtitle: tr('播放时从当前位置向后预先缓存到本机，弱网拖动与连续观看更流畅；短剧仍预加载后续 3-4 集'),
