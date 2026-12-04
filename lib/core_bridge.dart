@@ -156,6 +156,15 @@ abstract class AppRepository {
   }) async => throw AppFailure(tr('当前环境不支持投屏'));
   Future<CastStatus> castStatus() async => throw AppFailure(tr('当前环境不支持投屏'));
   Future<void> castControl(String command, {double position = 0}) async {}
+  /// iOS 系统隔空播放：把片源转成本机流服务地址，交给系统 AVPlayer 播放。
+  /// 返回可播放的局域网 URL 与标题。
+  Future<({String url, String title})> airplayURL(
+    Drama drama,
+    Episode episode, {
+    int quality = 0,
+    double position = 0,
+  }) async => throw AppFailure(tr('当前环境不支持系统隔空播放'));
+  Future<void> airplayStop() async {}
   Future<void> cancelDanmaku() async {}
   Future<DanmakuPage> danmaku(
     PlaybackPlan plan, {
@@ -461,6 +470,33 @@ class NativeRepository extends AppRepository {
       'command': command,
       'startMs': (position * 1000).round(),
     });
+  }
+
+  @override
+  Future<({String url, String title})> airplayURL(
+    Drama drama,
+    Episode episode, {
+    int quality = 0,
+    double position = 0,
+  }) async {
+    final result = await _call({
+      'action': 'cast',
+      'command': 'airplay',
+      'drama': drama.toJson(),
+      'chapter': episode.raw,
+      'index': episode.number,
+      'quality': quality,
+      'startMs': (position * 1000).round(),
+    });
+    return (
+      url: result['url'] as String? ?? '',
+      title: result['title'] as String? ?? '',
+    );
+  }
+
+  @override
+  Future<void> airplayStop() async {
+    await _call({'action': 'cast', 'command': 'airplaystop'});
   }
 
   @override

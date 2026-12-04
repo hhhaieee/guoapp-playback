@@ -1351,4 +1351,14 @@ const englishTexts = <String, String>{
       'Episode {0} has a different video format from the others and can\'t be merged losslessly. Select episodes with the same format, or delete and re-download them.',
   '第 {0} 集的音轨有无状态和其余集不同，无法无损合并。请分开选择格式相同的集，或删除后重新下载这些集。':
       'Episode {0} differs from the others in whether it has an audio track and can\'t be merged losslessly. Select episodes with the same format, or delete and re-download them.',
+  '使用系统隔空播放（Apple TV 等）': 'Use system AirPlay (Apple TV, etc.)',
+  '系统隔空播放': 'System AirPlay',
+  '系统隔空播放失败': 'System AirPlay failed',
+  '当前环境不支持系统隔空播放': 'System AirPlay is not supported in this environment',
+  '无法获取播放地址，请稍后重试': 'Could not get the playback URL. Please try again later.',
+  '正在加载…': 'Loading…',
+  '没有找到 DLNA 设备。\nApple TV 请用上方「系统隔空播放」；其他电视请确认已开启 DLNA 并与本机同一 Wi-Fi。':
+      'No DLNA devices found.\nFor Apple TV, use "System AirPlay" above; for other TVs, make sure DLNA is on and the TV is on the same Wi-Fi.',
+  '点按系统播放器右上角的隔空播放按钮，选择 Apple TV 或支持 AirPlay 的电视即可投屏。投屏期间请保持本 App 在前台。':
+      'Tap the AirPlay button in the top-right of the system player, then choose an Apple TV or an AirPlay-enabled TV. Keep this app in the foreground while casting.',
 };

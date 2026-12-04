@@ -28,11 +28,12 @@ type castDevice struct {
 }
 
 type nativeCast struct {
-	mu      sync.Mutex
-	devices map[string]castDevice
-	device  castDevice
-	token   string
-	active  bool
+	mu           sync.Mutex
+	devices      map[string]castDevice
+	device       castDevice
+	token        string
+	active       bool
+	airplayToken string // iOS 系统隔空播放（AVPlayer）打开的本地流会话
 }
 
 type castDescriptionDevice struct {
@@ -347,6 +348,84 @@ func castMetadata(title, address, contentType string) string {
 		castEscape(address) + `</res></item></DIDL-Lite>`
 }
 
+// castAirplayURL 把当前剧集解析为本机流服务上的局域网可播放地址，供 iOS 原生
+// AVPlayer 播放并借系统「隔空播放」投到 AirPlay 设备（Apple TV 等）。
+// 与 DLNA 不同：AirPlay 由手机上的 AVPlayer 解码/推送，但电视仍会自行拉取该 URL，
+// 所以地址必须是电视可达的局域网 IP，而非 127.0.0.1。
+func (engine *nativeEngine) castAirplayURL(ctx context.Context, input nativeInput) (any, error) {
+	if _, _, valid := SplitProviderDramaID(input.Drama.ID); !valid {
+		return nil, errors.New("剧集信息无效")
+	}
+	task := Task{DramaID: input.Drama.ID, DramaTitle: input.Drama.Title, Chapter: input.Chapter, Index: input.Index}
+	resolved, err := engine.downloader.resolveProviderMedia(ctx, task)
+	if err != nil {
+		return nil, err
+	}
+	var media *ProviderMedia
+	for _, option := range nativePlaybackChoices(resolved, input.Quality).media {
+		if IsProviderHTTPMediaURL(option.URL) {
+			media = &option
+			break
+		}
+	}
+	if media == nil {
+		return nil, errors.New("站源未返回有效的播放地址")
+	}
+	stream, err := engine.streamServer()
+	if err != nil {
+		return nil, err
+	}
+	// 通过一个公网地址探测本机出口网卡（通常是 Wi-Fi）的局域网 IP。
+	origin, err := stream.lanOrigin("223.5.5.5:80")
+	if err != nil {
+		return nil, err
+	}
+	local, token := stream.nativeOpen(SourceFromDramaID(input.Drama.ID), *media)
+	localURL, err := url.Parse(local)
+	if err != nil {
+		stream.nativeRelease(token)
+		return nil, err
+	}
+	if len(media.CENCKey) > 0 {
+		if err := stream.nativeDecrypt(ctx, token, *media); err != nil {
+			stream.nativeRelease(token)
+			return nil, err
+		}
+	}
+	address := origin + localURL.EscapedPath()
+	contentType := "video/mp4"
+	if strings.HasSuffix(local, ".m3u8") {
+		contentType = "application/vnd.apple.mpegurl"
+	}
+	// 释放上一次隔空播放打开的流会话，只保留当前一条。
+	engine.cast.mu.Lock()
+	previous := engine.cast.airplayToken
+	engine.cast.airplayToken = token
+	engine.cast.mu.Unlock()
+	if previous != "" {
+		stream.nativeRelease(previous)
+	}
+	title := strings.TrimSpace(input.Drama.Title + " 第 " + strconv.Itoa(input.Index) + " 集")
+	return map[string]any{"url": address, "contentType": contentType, "title": title}, nil
+}
+
+func (engine *nativeEngine) castAirplayStop() {
+	engine.cast.mu.Lock()
+	token := engine.cast.airplayToken
+	engine.cast.airplayToken = ""
+	engine.cast.mu.Unlock()
+	if token == "" {
+		return
+	}
+	engine.mu.Lock()
+	stream := engine.stream
+	engine.mu.Unlock()
+	if stream != nil {
+		stream.nativeRelease(token)
+		stream.lanClose()
+	}
+}
+
 func (engine *nativeEngine) castPlay(ctx context.Context, input nativeInput) (any, error) {
 	engine.cast.mu.Lock()
 	device, known := engine.cast.devices[input.Device]
@@ -459,6 +538,13 @@ func (engine *nativeEngine) castRelease() {
 func (engine *nativeEngine) nativeCast(ctx context.Context, input nativeInput) (any, error) {
 	if input.Command == "discover" {
 		return map[string]any{"items": engine.castDiscover(ctx)}, nil
+	}
+	if input.Command == "airplay" {
+		return engine.castAirplayURL(ctx, input)
+	}
+	if input.Command == "airplaystop" {
+		engine.castAirplayStop()
+		return true, nil
 	}
 	if input.Command == "play" {
 		return engine.castPlay(ctx, input)

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../../airplay.dart';
 import '../../app_device.dart';
 import '../../app_language.dart';
 import '../../core_bridge.dart';
@@ -19,6 +20,7 @@ bool get castSupported => true;
 Future<void> startCast(BuildContext context, PlaybackSession session) async {
   session.pause();
   final navigator = Navigator.of(context);
+  final outerContext = context;
   CastDevice? picked;
   await showPlayerSheet(
     context,
@@ -28,6 +30,14 @@ Future<void> startCast(BuildContext context, PlaybackSession session) async {
         picked = device;
         Navigator.pop(context);
       },
+      onAirPlay: Platform.isIOS
+          ? () {
+              Navigator.pop(context);
+              if (navigator.mounted) {
+                unawaited(startAirPlay(outerContext, session));
+              }
+            }
+          : null,
     ),
   );
   final device = picked;
@@ -45,10 +55,58 @@ Future<void> startCast(BuildContext context, PlaybackSession session) async {
   }
 }
 
+/// iOS 系统隔空播放：片源经本机流服务转成局域网地址，交给系统 AVPlayer，
+/// 用系统自带的隔空播放按钮弹出设备面板，投到 Apple TV 等 AirPlay 设备。
+Future<void> startAirPlay(BuildContext context, PlaybackSession session) async {
+  session.pause();
+  final navigator = Navigator.of(context);
+  try {
+    final resolved = await session.repository.airplayURL(
+      session.detail.drama,
+      session.detail.episodes[session.index],
+      quality: session.quality,
+      position: session.currentPosition,
+    );
+    if (resolved.url.isEmpty) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tr('无法获取播放地址，请稍后重试'))),
+        );
+      }
+      return;
+    }
+    if (!navigator.mounted) return;
+    final position = await navigator.push<double>(
+      MaterialPageRoute(
+        builder: (_) => AirPlayPage(
+          session: session,
+          url: resolved.url,
+          title: resolved.title,
+        ),
+      ),
+    );
+    if (position != null &&
+        (position - session.currentPosition).abs() > 2) {
+      unawaited(session.play(session.index, position: position, playWhenReady: false));
+    }
+  } catch (error) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${tr('系统隔空播放失败')}：$error')),
+      );
+    }
+  }
+}
+
 class _CastDevices extends StatefulWidget {
-  const _CastDevices({required this.repository, required this.onPick});
+  const _CastDevices({
+    required this.repository,
+    required this.onPick,
+    this.onAirPlay,
+  });
   final AppRepository repository;
   final ValueChanged<CastDevice> onPick;
+  final VoidCallback? onAirPlay;
 
   @override
   State<_CastDevices> createState() => _CastDevicesState();
@@ -108,13 +166,22 @@ class _CastDevicesState extends State<_CastDevices> {
           ),
         ],
       ),
+      if (widget.onAirPlay != null && !_searching)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          child: FilledButton.tonalIcon(
+            onPressed: () => widget.onAirPlay?.call(),
+            icon: const Icon(Icons.cast_rounded),
+            label: Text(tr('使用系统隔空播放（Apple TV 等）')),
+          ),
+        ),
       Expanded(
         child: _searching
             ? const Center(child: CircularProgressIndicator())
             : _error != null
             ? _message(_error!)
             : _devices.isEmpty
-            ? _message(tr('没有找到可投屏的设备。\n请确认电视或盒子已开机，并且和本机连着同一个 Wi-Fi，然后重新搜索。'))
+            ? _message(tr('没有找到 DLNA 设备。\nApple TV 请用上方「系统隔空播放」；其他电视请确认已开启 DLNA 并与本机同一 Wi-Fi。'))
             : ListView(
                 children: [
                   for (final device in _devices)
@@ -498,6 +565,171 @@ class _CastPageState extends State<CastPage> {
           ),
         );
       },
+    ),
+  );
+}
+
+/// iOS 系统隔空播放控制页。系统播放器由原生全屏呈现（右上角隔空播放按钮选设备），
+/// 这个页面负责拿播放状态、保存观看进度，并在用户结束时释放 Go 层流会话。
+class AirPlayPage extends StatefulWidget {
+  const AirPlayPage({
+    super.key,
+    required this.session,
+    required this.url,
+    required this.title,
+  });
+  final PlaybackSession session;
+  final String url;
+  final String title;
+
+  @override
+  State<AirPlayPage> createState() => _AirPlayPageState();
+}
+
+class _AirPlayPageState extends State<AirPlayPage> {
+  Timer? _timer;
+  StreamSubscription<String>? _events;
+  String _state = 'loading';
+  double _position = 0;
+  double _duration = 0;
+  bool _started = false;
+  bool _closing = false;
+
+  PlaybackSession get _session => widget.session;
+
+  @override
+  void initState() {
+    super.initState();
+    _events = AirPlay.instance.events.listen((event) {
+      if (event == 'dismissed') {
+        _finish();
+      } else if (event == 'ended') {
+        _save();
+      }
+    });
+    _start();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _poll());
+  }
+
+  Future<void> _start() async {
+    final ok = await AirPlay.instance.play(
+      url: widget.url,
+      title: widget.title,
+      position: _session.currentPosition,
+    );
+    if (mounted) setState(() => _started = ok);
+  }
+
+  Future<void> _poll() async {
+    if (_closing) return;
+    try {
+      final status = await AirPlay.instance.status();
+      if (!mounted || _closing) return;
+      if (status.state != 'stopped') _started = true;
+      setState(() {
+        _state = status.state;
+        _position = status.position / 1000;
+        _duration = status.duration / 1000;
+      });
+      if (_position > .1) _save();
+    } catch (_) {}
+  }
+
+  void _save() {
+    if (_position < .1) return;
+    unawaited(
+      _session.store
+          .saveWatch(
+            WatchEntry(
+              drama: _session.repository.catalogUpdates.current(
+                _session.detail.drama,
+              ),
+              episode: _session.detail.episodes[_session.index].number,
+              position: _position,
+              duration: _duration,
+              updatedAt: DateTime.now(),
+            ),
+            quiet: true,
+          )
+          .catchError((Object _) {}),
+    );
+  }
+
+  Future<void> _finish({bool release = true}) async {
+    if (_closing) return;
+    _closing = true;
+    _timer?.cancel();
+    await _events?.cancel();
+    _save();
+    if (release) {
+      await AirPlay.instance.stop();
+      unawaited(_session.repository.airplayStop().catchError((Object _) {}));
+    }
+    if (mounted && Navigator.of(context).canPop()) {
+      Navigator.of(context).pop(_position);
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _events?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Theme(
+    data: playerTheme(context),
+    child: Scaffold(
+      appBar: AppBar(
+        leading: BackButton(onPressed: () => unawaited(_finish())),
+        title: Text(tr('系统隔空播放')),
+      ),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Column(
+                spacing: 16,
+                children: [
+                  const Icon(Icons.cast_rounded, size: 64),
+                  Text(
+                    widget.title,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                  ),
+                  Text(
+                    AirPlay.label(_state),
+                    textAlign: TextAlign.center,
+                  ),
+                  if (_duration > 0)
+                    LinearProgressIndicator(
+                      value: (_position / _duration).clamp(0.0, 1.0),
+                    ),
+                  Text(
+                    '${formatClock(Duration(milliseconds: (_position * 1000).round()))} / ${formatClock(Duration(milliseconds: (_duration * 1000).round()))}',
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    tr('点按系统播放器右上角的隔空播放按钮，选择 Apple TV 或支持 AirPlay 的电视即可投屏。投屏期间请保持本 App 在前台。'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  FilledButton.tonal(
+                    onPressed: () => unawaited(_finish()),
+                    child: Text(tr('结束投屏')),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     ),
   );
 }

@@ -23,6 +23,11 @@ private func notifyVolumeSessionWillActivate() {
   private let volumeView = MPVolumeView(frame: CGRect(x: -100, y: -100, width: 1, height: 1))
   private var mediaControls: MediaControls?
   private var volumeWatcher: VolumeKeyWatcher?
+  // iOS 系统隔空播放（AirPlay）：AVPlayer 播放本机流服务地址，系统自带的
+  // AVPlayerViewController 右上角隔空播放按钮可弹出图二系统面板，投到 Apple TV。
+  private var airplayChannel: FlutterMethodChannel?
+  private var airplayPlayer: AVPlayer?
+  private var airplayVC: AirplayPlayerViewController?
 
   private var keyWindow: UIWindow? {
     UIApplication.shared.connectedScenes
@@ -100,6 +105,97 @@ private func notifyVolumeSessionWillActivate() {
     connection.start(queue: .main)
   }
 
+  // MARK: - iOS 系统隔空播放（AirPlay）
+  // 片源由 Go 层转成局域网可播放地址后交给 AVPlayer。AVPlayerViewController 顶部
+  // 自带系统的隔空播放路由按钮：点击弹出的正是系统「隔空播放」面板（可列出
+  // Apple TV / 支持 AirPlay 的电视与音箱），选择后视频由系统投到该设备。
+  private func airplayPlay(_ args: [String: Any]) -> Bool {
+    guard let url = args["url"] as? String, let mediaURL = URL(string: url) else { return false }
+    DispatchQueue.main.async {
+      // 先释放上一次会话，避免多个 AVPlayer 同时占用音频会话。
+      self.airplayStopLocked()
+      let item = AVPlayerItem(url: mediaURL)
+      let player = AVPlayer(playerItem: item)
+      player.allowsExternalPlayback = true
+      player.usesExternalPlaybackWhileExternalScreenIsActive = true
+      if let startMs = args["positionMs"] as? Double, startMs > 0 {
+        player.seek(to: CMTime(milliseconds: startMs), toleranceBefore: .zero, toleranceAfter: .zero)
+      }
+      let controller = AirplayPlayerViewController()
+      controller.player = player
+      controller.title = args["title"] as? String ?? ""
+      controller.modalPresentationStyle = .fullScreen
+      self.airplayPlayer = player
+      self.airplayVC = controller
+      // 用户点系统隔空播放按钮选设备后，系统自动把画面路由到电视。
+      // 同时把音频会话切到 playback 并激活，确保 AirPlay 音频路由可用。
+      try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+      try? AVAudioSession.sharedInstance().setActive(true)
+      NotificationCenter.default.addObserver(
+        self,
+        selector: #selector(self.airplayPlayerDidEnd(_:)),
+        name: .AVPlayerItemDidPlayToEndTime,
+        object: item
+      )
+      NotificationCenter.default.addObserver(
+        self,
+        selector: #selector(self.airplayPlayerDismissed(_:)),
+        name: .airplayDismissed,
+        object: nil
+      )
+      self.keyWindow?.rootViewController?.present(controller, animated: true) {
+        player.play()
+      }
+    }
+    return true
+  }
+
+  @objc private func airplayPlayerDidEnd(_ note: Notification) {
+    // 播放结束回传给 Dart，用于自动下一集。
+    airplayChannel?.invokeMethod("ended", arguments: nil)
+  }
+
+  @objc private func airplayPlayerDismissed(_ note: Notification) {
+    // 用户点系统播放器的「完成」关闭：回传给 Dart 结束投屏并释放 Go 流会话。
+    airplayChannel?.invokeMethod("dismissed", arguments: nil)
+    airplayStopLocked()
+  }
+
+  private func airplayStatus() -> [String: Any] {
+    guard let player = airplayPlayer else {
+      return ["state": "stopped", "positionMs": 0, "durationMs": 0]
+    }
+    var state = "stopped"
+    switch player.timeControlStatus {
+    case .playing: state = "playing"
+    case .paused: state = "paused"
+    case .waitingToPlayAtSpecifiedRate: state = "loading"
+    @unknown default: state = "stopped"
+    }
+    let position = player.currentTime()
+    let duration = player.currentItem?.duration ?? .zero
+    let positionMs = position.isValid ? position.seconds * 1000 : 0
+    let durationMs = duration.isValid ? duration.seconds * 1000 : 0
+    return ["state": state, "positionMs": positionMs, "durationMs": durationMs]
+  }
+
+  private func airplayStop() {
+    DispatchQueue.main.async { self.airplayStopLocked() }
+  }
+
+  private func airplayStopLocked() {
+    NotificationCenter.default.removeObserver(self, name: .AVPlayerItemDidPlayToEndTime, object: nil)
+    if let player = airplayPlayer {
+      player.pause()
+      player.replaceCurrentItem(with: nil)
+    }
+    if let controller = airplayVC, controller.presentingViewController != nil {
+      controller.dismiss(animated: true)
+    }
+    airplayPlayer = nil
+    airplayVC = nil
+  }
+
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "MediaControls") {
@@ -111,6 +207,27 @@ private func notifyVolumeSessionWillActivate() {
         setSystemHudSuppressed: { [weak self] in self?.setSystemHudSuppressed($0) },
         setSystemVolume: { [weak self] value in self?.setSystemVolume(value) },
       )
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "AirPlay") {
+      let channel = FlutterMethodChannel(name: "duanju/airplay", binaryMessenger: registrar.messenger())
+      channel.setMethodCallHandler { [weak self] call, result in
+        guard let self else { result(nil); return }
+        let arguments = call.arguments as? [String: Any]
+        switch call.method {
+        case "play":
+          result(self.airplayPlay(arguments ?? [:]))
+        case "status":
+          result(self.airplayStatus())
+        case "stop":
+          self.airplayStop()
+          result(true)
+        case "supported":
+          result(true)
+        default:
+          result(FlutterMethodNotImplemented)
+        }
+      }
+      airplayChannel = channel
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "DeviceSettings") {
       let channel = FlutterMethodChannel(name: "duanju/device", binaryMessenger: registrar.messenger())
@@ -443,4 +560,31 @@ final class VolumeKeyWatcher: NSObject {
   private func emit(_ value: Float) {
     channel.invokeMethod("changed", arguments: ["volume": Double(value)])
   }
+}
+
+// MARK: - 系统隔空播放播放器
+/// 用系统标准播放器承载 Go 层转出的局域网视频流。AVPlayerViewController 顶部
+/// 自带系统的「隔空播放」路由按钮，弹出的面板与系统一致（可列出 Apple TV 等
+/// AirPlay 设备）；allowsExternalPlayback 让视频可被路由到外部设备。
+final class AirplayPlayerViewController: AVPlayerViewController {
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    player?.allowsExternalPlayback = true
+    player?.usesExternalPlaybackWhileExternalScreenIsActive = true
+    showsPlaybackControls = true
+  }
+
+  override var prefersStatusBarHidden: Bool { true }
+
+  override func viewWillDisappear(_ animated: Bool) {
+    super.viewWillDisappear(animated)
+    // 用户点「完成」关闭系统播放器时，通知 Dart 结束投屏并释放流会话。
+    if isBeingDismissed || isMovingFromParent {
+      NotificationCenter.default.post(name: .airplayDismissed, object: nil)
+    }
+  }
+}
+
+extension Notification.Name {
+  static let airplayDismissed = Notification.Name("duanju/airplay/dismissed")
 }
