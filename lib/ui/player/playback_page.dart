@@ -139,8 +139,10 @@ class _PlaybackPageState extends State<PlaybackPage> {
       hasPrevious: session.hasPrevious,
       hasNext: session.hasNext,
       iosPlayer: session.player,
+      // autoEnter 只反映「用户是否选了自动画中画模式」，绝不含 playing：
+      // 换集/暂停瞬间 playing=false 会把 autoEnter 同步成 false，原生据此误摘
+      // 视频源 layer，导致自动画中画时灵时不灵。偏好是稳定值，不受播放状态波动。
       autoEnter:
-          session.player.state.playing &&
           !_television &&
           !_audio &&
           widget.store.playbackPreferences.autoPictureInPicture &&
@@ -165,8 +167,10 @@ class _PlaybackPageState extends State<PlaybackPage> {
       hasPrevious: session.hasPrevious,
       hasNext: session.hasNext,
       iosPlayer: iosVideo ? session.player : null,
+      // autoEnter 只反映「用户是否选了自动画中画模式」，绝不含 playing：
+      // 换集/暂停瞬间 playing=false 会把 autoEnter 同步成 false，原生据此误摘
+      // 视频源 layer，导致自动画中画时灵时不灵。偏好是稳定值，不受播放状态波动。
       autoEnter:
-          playing &&
           !_television &&
           !_audio &&
           widget.store.playbackPreferences.autoPictureInPicture &&
