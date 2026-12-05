@@ -29,11 +29,10 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
   // 重建→系统又自动重进→flush layer→视频输出被拖死」的死循环。换集
   // (handle 变化)视为新会话，重新允许；手动点画中画按钮不受影响。
   private var autoEnterSuppressed = false
-  // 原生侧记住的「是否允许自动画中画」。系统拉起 PiP 往往早于 Dart 收到进后台
-  // 回调并暂停，因此不能用 Dart 即时传值，必须用上一次 update 同步到原生的值。
+  // 原生记住的「是否允许自动画中画」。App 进后台时据此摘掉视频源 layer，
+  // 让系统没有可自动拉起画中画的渲染源；不依赖 Dart 侧的生命周期时序。
   private var autoEnterAllowed = false
-  // 用户主动点画中画按钮发起的启动：绕过自动进入拦截（手动进入始终允许）。
-  private var manualStart = false
+  private var appInBackground = false
 
   var possible: Bool { selectedHandle != nil && hasFrame && controller.isPictureInPicturePossible }
 
@@ -48,6 +47,45 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
       [weak self] _, _ in
       DispatchQueue.main.async { self?.publishAvailability() }
     }
+    // 进后台/回前台由原生直接感知，不依赖 Dart 生命周期回调的时序。
+    // 用 willResignActive（inactive 阶段）而非 didEnterBackground，早于系统
+    // 决定自动拉起画中画的时机，确保摘除视频源生效。
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(appWillResignActive),
+      name: UIApplication.willResignActiveNotification,
+      object: nil
+    )
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(appDidBecomeActive),
+      name: UIApplication.didBecomeActiveNotification,
+      object: nil
+    )
+  }
+
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+  }
+
+  /// 即将失去激活（上滑 Home、锁屏、切多任务）：若当前不允许自动画中画，
+  /// 把视频源 layer 从 window 摘掉。系统（iOS 15+）会对「正在渲染的视频层 +
+  /// 后台音频」自动拉起画中画，仅靠 canStartPictureInPictureAutomaticallyFromInline
+  /// =false 挡不住；移除 layer 后系统没有可呈现的源，物理上无法自动进入画中画。
+  /// 这个 layer 只是画中画视频源，不影响 Flutter 正常播放画面；音频后台播放也
+  /// 不走它，故均不受影响。已经手动进入画中画时不摘，避免中断用户主动的画中画。
+  @objc private func appWillResignActive() {
+    appInBackground = true
+    guard !autoEnterAllowed, selectedHandle != nil,
+          !controller.isPictureInPictureActive else { return }
+    layer.removeFromSuperlayer()
+  }
+
+  /// 回到前台：恢复视频层挂载，画面正常显示。
+  @objc private func appDidBecomeActive() {
+    appInBackground = false
+    guard selectedHandle != nil, layer.superlayer == nil else { return }
+    attachLayer()
   }
 
   func update(
@@ -88,8 +126,8 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
       }
       return
     }
-    // 记住当前是否允许「自动」进入画中画，供 willStart 最终拦截使用。
-    // 后台播放 / 离开即暂停时 autoEnter=false；用户手动点按钮走 start()，不受此限。
+    // 记住当前是否允许「自动」画中画：后台播放/离开即暂停时 autoEnter=false。
+    // 用户在播放中（前台）改设置会同步到这里；进后台时据此摘除视频源 layer。
     autoEnterAllowed = autoEnter && !autoEnterSuppressed
     // 用户点过「返回全屏」的会话内不再自动重进，掐断返回卡死的死循环。
     controller.canStartPictureInPictureAutomaticallyFromInline = autoEnterAllowed
@@ -100,7 +138,15 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
     attachLayer()
   }
 
+  /// 后台播放 / 离开即暂停时，进后台后不再挂载视频源 layer，
+  /// 防止 position 变化触发 update()/enqueue() 时又把 layer 挂回去而前功尽弃。
+  /// 手动点画中画按钮走 start()，那时 layer 已挂载（前台），不受此限。
+  private var shouldWithholdLayer: Bool {
+    appInBackground && !autoEnterAllowed && !controller.isPictureInPictureActive
+  }
+
   private func attachLayer() {
+    if shouldWithholdLayer { return }
     guard let window = UIApplication.shared.connectedScenes
       .compactMap({ $0 as? UIWindowScene })
       .flatMap({ $0.windows })
@@ -116,8 +162,6 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
   func start() -> Bool {
     guard possible else { return false }
     starting = true
-    // 用户主动点画中画按钮：标记手动启动，willStart 不拦截。
-    manualStart = true
     controller.startPictureInPicture()
     return true
   }
@@ -216,14 +260,6 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
   }
 
   func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
-    // 最后一道闸：系统拉起画中画时，若不是用户手动点按钮、且当前不允许自动画中画
-    // （后台播放 / 离开即暂停），立即掐断。系统自动拉起常早于 Dart 收到进后台回调，
-    // 因此这里用原生已同步的 autoEnterAllowed，不依赖即时 Dart 传值。
-    if !manualStart && !autoEnterAllowed {
-      controller.stopPictureInPicture()
-      return
-    }
-    // 这里不重置 manualStart：didStart 还要据此放行用户手动启动的画中画。
     starting = true
     channel.invokeMethod("pictureInPicturePending", arguments: nil)
   }
@@ -234,12 +270,6 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
       controller.stopPictureInPicture()
       return
     }
-    // 兜底：极少数 iOS 版本 willStart 里的 stop 不生效，didStart 再拦一次。
-    if !manualStart && !autoEnterAllowed {
-      controller.stopPictureInPicture()
-      return
-    }
-    manualStart = false
     channel.invokeMethod("pictureInPictureChanged", arguments: ["active": true])
   }
 
@@ -255,7 +285,6 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
 
   private func finish() {
     starting = false
-    manualStart = false
     if selectedHandle == nil { layer.removeFromSuperlayer() }
     channel.invokeMethod("pictureInPictureChanged", arguments: ["active": false])
   }
