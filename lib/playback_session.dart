@@ -1883,7 +1883,14 @@ class PlaybackSession extends ChangeNotifier {
 
   Future<void> setBackgroundPlayback(bool value) async {
     if (value == _backgroundPlayback) return;
-    await _savePreferences(_preferences.copyWith(backgroundPlayback: value));
+    // 后台播放与自动画中画互斥：开启后台播放必须清掉自动画中画，否则
+    // autoPictureInPicture 残留 true，划掉应用仍会被系统自动拉起画中画。
+    await _savePreferences(
+      _preferences.copyWith(
+        backgroundPlayback: value,
+        autoPictureInPicture: value ? false : null,
+      ),
+    );
     _notify();
   }
 

@@ -12,9 +12,9 @@ import '../../source_catalog.dart';
 import '../app_scope.dart';
 import '../player/playback_launcher.dart';
 import '../shell/app_shell.dart';
-import 'aggregate_search_page.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/drama_grid.dart';
+import '../widgets/drama_tile.dart';
 import '../widgets/follow_button.dart';
 import '../widgets/search_field.dart';
 import '../widgets/status_view.dart';
@@ -49,6 +49,10 @@ class SearchTabState extends State<SearchTab> {
   List<String> _suggestions = const [];
   Timer? _debounce;
   int _suggestion = 0;
+
+  // 聚合搜索：结果在当前页按站点分组展示，不跳转新页面。
+  final List<_AggregateSiteResult> _aggregateResults = [];
+  String _aggregateQuery = '';
 
   @override
   void didChangeDependencies() {
@@ -91,6 +95,7 @@ class SearchTabState extends State<SearchTab> {
     _suggestion++;
     unawaited(_repository.cancelSuggestions());
     _results?.dispose();
+    _clearAggregateResults();
     if (widget.feed == null) _explore?.dispose();
     _controller.dispose();
     _focus.dispose();
@@ -104,6 +109,7 @@ class SearchTabState extends State<SearchTab> {
     if (query.trim().isEmpty) {
       _results?.dispose();
       _results = null;
+      _clearAggregateResults();
       _debounce?.cancel();
       _suggestion++;
       _suggestions = const [];
@@ -154,14 +160,17 @@ class SearchTabState extends State<SearchTab> {
         spans.add(TextSpan(text: item.substring(start)));
         break;
       }
-      if (found > start) spans.add(TextSpan(text: item.substring(start, found)));
-      spans.add(TextSpan(
-        text: item.substring(found, found + keyword.length),
-        style: TextStyle(
-          color: theme.colorScheme.primary,
-          fontWeight: FontWeight.w700,
+      if (found > start)
+        spans.add(TextSpan(text: item.substring(start, found)));
+      spans.add(
+        TextSpan(
+          text: item.substring(found, found + keyword.length),
+          style: TextStyle(
+            color: theme.colorScheme.primary,
+            fontWeight: FontWeight.w700,
+          ),
         ),
-      ));
+      );
       start = found + keyword.length;
     }
     return RichText(
@@ -200,28 +209,16 @@ class SearchTabState extends State<SearchTab> {
     if (query.isEmpty) return;
     unawaited(widget.store.rememberSearch(query).catchError((Object _) {}));
     if (widget.store.aggregateSearch) {
-      // 聚合模式：跳到分组结果页，按站点展示各自的搜索结果。
-      unawaited(
-        openPage<void>(
-          context,
-          (_) => AggregateSearchPage(
-            store: widget.store,
-            query: query,
-            sources: _aggregateSources(),
-          ),
-        ),
-      );
+      // 聚合模式：结果在当前搜索页内按站点分组展示，不跳转新页面。
+      _runAggregateSearch(query);
       return;
     }
     _runSearch(query);
   }
 
-  /// 聚合模式：所有可用站源（单个源搜索失败会被忽略，不影响其它源）。
-  List<SourceSite> _aggregateSources() => widget.store.sources.toList();
-
   /// 以当前资源（站源）执行搜索。切源后复用它重新搜索同一个目标。
-  /// 聚合模式的结果由 AggregateSearchPage 按站点分组展示，不走这里。
   void _runSearch(String query) {
+    _clearAggregateResults();
     _controller.text = query;
     _focus.unfocus();
     _results?.dispose();
@@ -244,9 +241,72 @@ class SearchTabState extends State<SearchTab> {
     });
   }
 
-  void _open(Drama drama) => unawaited(
-    openDrama(context, store: widget.store, drama: drama),
-  );
+  /// 释放聚合结果，切换模式 / 清空 / dispose 时调用。
+  void _clearAggregateResults() {
+    for (final result in _aggregateResults) {
+      result.dispose();
+    }
+    _aggregateResults.clear();
+    _aggregateQuery = '';
+  }
+
+  /// 聚合模式：同时搜索所有可用站源，结果在当前页按站点分组展示。
+  void _runAggregateSearch(String query) {
+    _controller.text = query;
+    _focus.unfocus();
+    _results?.dispose();
+    _results = null;
+    _clearAggregateResults();
+    _debounce?.cancel();
+    _suggestion++;
+    setState(() {
+      _submitted = query;
+      _aggregateQuery = query;
+      _suggestions = const [];
+    });
+    for (final site in widget.store.sources) {
+      final result = _AggregateSiteResult(site);
+      result.feed = DramaFeed(
+        load: (page, force) async {
+          if (page > 1) return CatalogPage(const []);
+          return _repository.catalog(
+            site.id,
+            query: query,
+            page: 1,
+            force: force,
+          );
+        },
+      );
+      result.feed.addListener(() => _onAggregateFeedChanged(result));
+      _aggregateResults.add(result);
+    }
+    for (final result in _aggregateResults) {
+      unawaited(_loadAggregateSite(result));
+    }
+  }
+
+  Future<void> _loadAggregateSite(_AggregateSiteResult result) async {
+    if (!mounted) return;
+    setState(() {
+      result.loading = true;
+      result.error = '';
+    });
+    await result.feed.reload(force: true);
+  }
+
+  void _onAggregateFeedChanged(_AggregateSiteResult result) {
+    if (!mounted) return;
+    final feed = result.feed;
+    if (result.loading != feed.loading || result.error != feed.error) {
+      setState(() {
+        result.loading = feed.loading;
+        result.error = feed.error;
+      });
+    }
+  }
+
+  void _open(Drama drama) =>
+      unawaited(openDrama(context, store: widget.store, drama: drama));
 
   @override
   Widget build(BuildContext context) {
@@ -350,10 +410,7 @@ class SearchTabState extends State<SearchTab> {
                     ],
                   ),
                 ),
-                Switch(
-                  value: enabled,
-                  onChanged: _toggleAggregate,
-                ),
+                Switch(value: enabled, onChanged: _toggleAggregate),
               ],
             ),
           ),
@@ -368,11 +425,14 @@ class SearchTabState extends State<SearchTab> {
       // 切到聚合：清掉当前标签内的单站结果，避免与新模式的分组结果混淆。
       _results?.dispose();
       _results = null;
+      _clearAggregateResults();
       _submitted = '';
       _controller.clear();
     } else if (_submitted.isNotEmpty) {
       // 切回单站：用已提交的关键词恢复本标签内的单站搜索。
       _runSearch(_submitted);
+    } else {
+      _clearAggregateResults();
     }
     setState(() {});
   }
@@ -402,18 +462,21 @@ class SearchTabState extends State<SearchTab> {
             onSelected: (_) {
               if (site.id != widget.store.source) {
                 unawaited(
-                  widget.store.setSource(site.id).then((_) {
-                    if (!mounted) return;
-                    // 搜索后切换资源：视为在新资源里搜索同一个目标。
-                    // setSource 完成后 store.source 已是新资源，_runSearch 会用它重建目录。
-                    if (_submitted.isNotEmpty) {
-                      _runSearch(_submitted);
-                    } else if (_controller.text.trim().isNotEmpty) {
-                      // 正在输入：按新站源重新取联想词。
-                      _changed(_controller.text);
-                    }
-                    unawaited(_loadHot());
-                  }).catchError((Object _) {}),
+                  widget.store
+                      .setSource(site.id)
+                      .then((_) {
+                        if (!mounted) return;
+                        // 搜索后切换资源：视为在新资源里搜索同一个目标。
+                        // setSource 完成后 store.source 已是新资源，_runSearch 会用它重建目录。
+                        if (_submitted.isNotEmpty) {
+                          _runSearch(_submitted);
+                        } else if (_controller.text.trim().isNotEmpty) {
+                          // 正在输入：按新站源重新取联想词。
+                          _changed(_controller.text);
+                        }
+                        unawaited(_loadHot());
+                      })
+                      .catchError((Object _) {}),
                 );
               }
             },
@@ -427,6 +490,9 @@ class SearchTabState extends State<SearchTab> {
     // 正在输入且尚未提交时优先显示联想词。
     if (_suggestions.isNotEmpty && _controller.text.trim() != _submitted) {
       return _suggestionsBody(context, inset, television);
+    }
+    if (_aggregateQuery.isNotEmpty) {
+      return _aggregateBody(context, inset, television);
     }
     final results = _results;
     if (results != null) return _resultsBody(context, inset, television);
@@ -546,9 +612,9 @@ class SearchTabState extends State<SearchTab> {
                 _RecentSearchesSection(
                   recent: recent,
                   onSearch: _submit,
-                  onClear: () => widget.store
-                      .clearRecentSearches()
-                      .catchError((Object _) {}),
+                  onClear: () => widget.store.clearRecentSearches().catchError(
+                    (Object _) {},
+                  ),
                 ),
                 if (hot.isNotEmpty) const SizedBox(height: 20),
               ],
@@ -585,7 +651,11 @@ class SearchTabState extends State<SearchTab> {
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(inset, 16, inset, 0),
                 sliver: SliverToBoxAdapter(
-                  child: _TopThreeRow(items: topThree, width: width, onOpen: _open),
+                  child: _TopThreeRow(
+                    items: topThree,
+                    width: width,
+                    onOpen: _open,
+                  ),
                 ),
               ),
               if (rest.isNotEmpty)
@@ -633,10 +703,7 @@ class SearchTabState extends State<SearchTab> {
     final results = _results!;
     if (results.items.isEmpty) {
       if (results.loading) {
-        return StatusView.loading(
-          key: ValueKey('loading'),
-          title: '正在搜索',
-        );
+        return StatusView.loading(key: ValueKey('loading'), title: '正在搜索');
       }
       if (results.error.isNotEmpty) {
         return StatusView(
@@ -685,6 +752,163 @@ class SearchTabState extends State<SearchTab> {
       ),
     );
   }
+
+  /// 聚合结果：按站点分组，状态 + 横滑结果 + 更多/收起，全部在当前页内完成。
+  Widget _aggregateBody(BuildContext context, double inset, bool television) {
+    final colors = Theme.of(context).colorScheme;
+    return ListView.separated(
+      padding: EdgeInsets.fromLTRB(0, 8, 0, television ? 27 : 16),
+      itemCount: _aggregateResults.length,
+      separatorBuilder: (_, _) => const Divider(height: 1, indent: 16),
+      itemBuilder: (context, index) =>
+          _aggregateSiteBlock(_aggregateResults[index], colors, inset),
+    );
+  }
+
+  Widget _aggregateSiteBlock(
+    _AggregateSiteResult result,
+    ColorScheme colors,
+    double inset,
+  ) {
+    final items = result.feed.items;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+          child: Row(
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: colors.primary,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  result.site.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              if (items.isNotEmpty)
+                TextButton(
+                  onPressed: () => setState(() {
+                    result.expanded = !result.expanded;
+                  }),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(result.expanded ? '收起' : '更多'),
+                      Icon(
+                        result.expanded
+                            ? Icons.expand_less
+                            : Icons.chevron_right,
+                        size: 18,
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (result.loading && items.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 18),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (result.error.isNotEmpty && items.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    result.error,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => _loadAggregateSite(result),
+                  child: const Text('重试'),
+                ),
+              ],
+            ),
+          )
+        else if (items.isEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(32, 4, 16, 12),
+            child: Text(
+              '没有结果',
+              style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+            ),
+          )
+        else if (result.expanded)
+          Padding(
+            padding: EdgeInsets.fromLTRB(inset, 0, inset, 8),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 14,
+              children: [
+                for (final drama in items)
+                  SizedBox(
+                    width: 108,
+                    child: DramaTile(
+                      drama: drama,
+                      onTap: () => _open(drama),
+                      onMore: () => quickFollow(context, widget.store, drama),
+                    ),
+                  ),
+              ],
+            ),
+          )
+        else
+          SizedBox(
+            height: 176,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              itemCount: items.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 10),
+              itemBuilder: (context, index) {
+                final drama = items[index];
+                return SizedBox(
+                  width: 108,
+                  child: DramaTile(
+                    drama: drama,
+                    onTap: () => _open(drama),
+                    onMore: () => quickFollow(context, widget.store, drama),
+                  ),
+                );
+              },
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// 聚合搜索里单个站点的结果状态：加载中 / 错误 / 成功，以及是否展开看更多。
+class _AggregateSiteResult {
+  _AggregateSiteResult(this.site);
+  final SourceSite site;
+  late final DramaFeed feed;
+  bool loading = true;
+  String error = '';
+  bool expanded = false;
+
+  void dispose() => feed.dispose();
 }
 
 const _heatColor = Color(0xFFFF5A5F);

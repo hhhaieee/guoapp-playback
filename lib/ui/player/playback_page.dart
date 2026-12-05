@@ -143,7 +143,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
           session.player.state.playing &&
           !_television &&
           !_audio &&
-          widget.store.playbackPreferences.autoPictureInPicture,
+          widget.store.playbackPreferences.autoPictureInPicture &&
+          // 后台播放与自动画中画互斥：选了后台播放就绝不自动进画中画。
+          !widget.store.playbackPreferences.backgroundPlayback,
       duration: session.player.state.duration,
       position: session.player.state.position,
     );
@@ -167,7 +169,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
           playing &&
           !_television &&
           !_audio &&
-          widget.store.playbackPreferences.autoPictureInPicture,
+          widget.store.playbackPreferences.autoPictureInPicture &&
+          // 后台播放与自动画中画互斥：选了后台播放就绝不自动进画中画。
+          !widget.store.playbackPreferences.backgroundPlayback,
       duration: session.player.state.duration,
       position: session.player.state.position,
     );
