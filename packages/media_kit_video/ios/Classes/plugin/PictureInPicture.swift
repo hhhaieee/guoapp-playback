@@ -29,10 +29,16 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
   // 重建→系统又自动重进→flush layer→视频输出被拖死」的死循环。换集
   // (handle 变化)视为新会话，重新允许；手动点画中画按钮不受影响。
   private var autoEnterSuppressed = false
+  // Dart 传来的纯偏好（是否选了「自动画中画」），与抑制标志分开记：
+  // 解除「返回全屏」抑制时靠它把系统自动进入开关恢复到正确值。
+  private var autoEnterPreference = false
   // 原生记住的「是否允许自动画中画」。App 进后台时据此摘掉视频源 layer，
   // 让系统没有可自动拉起画中画的渲染源；不依赖 Dart 侧的生命周期时序。
   private var autoEnterAllowed = false
   private var appInBackground = false
+  // 「返回全屏」抑制的解除任务：视图重建完成后提前把自动进入开关恢复成 true，
+  // 使 canStartPictureInPictureAutomaticallyFromInline 在用户下次离开前就位。
+  private var suppressResetWork: DispatchWorkItem?
 
   var possible: Bool { selectedHandle != nil && hasFrame && controller.isPictureInPicturePossible }
 
@@ -65,7 +71,19 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
   }
 
   deinit {
+    suppressResetWork?.cancel()
     NotificationCenter.default.removeObserver(self)
+  }
+
+  /// 解除「返回全屏」留下的自动进入抑制，并把系统开关恢复到当前偏好。
+  /// 只在自动画中画偏好下才会真正放行；后台播放/离开即暂停保持关闭。
+  private func clearAutoEnterSuppression() {
+    suppressResetWork?.cancel()
+    suppressResetWork = nil
+    guard autoEnterSuppressed else { return }
+    autoEnterSuppressed = false
+    autoEnterAllowed = autoEnterPreference
+    controller.canStartPictureInPictureAutomaticallyFromInline = autoEnterAllowed
   }
 
   /// 即将失去激活（上滑 Home、锁屏、切多任务）：若当前不允许自动画中画，
@@ -76,6 +94,11 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
   /// 不走它，故均不受影响。已经手动进入画中画时不摘，避免中断用户主动的画中画。
   @objc private func appWillResignActive() {
     appInBackground = true
+    // 用户主动离开（上滑 Home / 锁屏）：若偏好是自动画中画，解除上一步
+    // 「返回全屏」留下的自动进入抑制。抑制只在返回那一刻短暂有效，用于掐断
+    // 视图重建时的死循环；到了下一次真正离开时应当放行，否则残留到下一次
+    // 上滑就会出现「时灵时不灵」（返回全屏后进不去画中画）。
+    clearAutoEnterSuppression()
     guard !autoEnterAllowed, selectedHandle != nil,
           !controller.isPictureInPictureActive else { return }
     layer.removeFromSuperlayer()
@@ -126,10 +149,12 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
       }
       return
     }
-    // 记住当前是否允许「自动」画中画：后台播放/离开即暂停时 autoEnter=false。
-    // 用户在播放中（前台）改设置会同步到这里；进后台时据此摘除视频源 layer。
+    // 记住用户偏好（纯值）与当前是否允许自动进入：后台播放/离开即暂停时
+    // autoEnter=false；返回全屏的抑制只短暂保留，解除后据此恢复系统开关。
+    autoEnterPreference = autoEnter
     autoEnterAllowed = autoEnter && !autoEnterSuppressed
-    // 用户点过「返回全屏」的会话内不再自动重进，掐断返回卡死的死循环。
+    // 用户点过「返回全屏」后抑制自动重进，掐断返回卡死的死循环；
+    // 该抑制在用户下一次主动离开时由 appWillResignActive 解除。
     controller.canStartPictureInPictureAutomaticallyFromInline = autoEnterAllowed
     if self.playing != playing {
       self.playing = playing
@@ -281,6 +306,16 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
 
   func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
     finish()
+    // 画中画已停止、返回全屏的视图重建也已完成。延迟一小段再解除抑制：
+    // 抑制在返回瞬间仍有效，掐断「视图重建→系统又自动重进」的死循环；
+    // 之后提前解除，保证用户下一次上滑 Home 能稳定进入画中画。
+    guard autoEnterSuppressed else { return }
+    suppressResetWork?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      self?.clearAutoEnterSuppression()
+    }
+    suppressResetWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
   }
 
   private func finish() {
