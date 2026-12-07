@@ -458,7 +458,8 @@ final class SubtitleService: NSObject {
         totalLengthOut: &length, dataPointerOut: &pointer
       ) == noErr, let ptr = pointer {
         let count = length / MemoryLayout<Float>.size
-        let floats = Array(UnsafeBufferPointer(start: ptr.assumingMemoryBound(to: Float.self), count: count))
+        let raw = UnsafeRawPointer(ptr)
+        let floats = Array(UnsafeBufferPointer(start: raw.assumingMemoryBound(to: Float.self), count: count))
         pcm.append(contentsOf: floats)
       }
       if reader.status == .failed { return nil }
@@ -470,7 +471,7 @@ final class SubtitleService: NSObject {
   // MARK: - 生成流程
   private var generating = false
 
-  private func isCancelled: Bool {
+  private var isCancelled: Bool {
     cancelLock.lock(); defer { cancelLock.unlock() }
     return cancelled
   }
