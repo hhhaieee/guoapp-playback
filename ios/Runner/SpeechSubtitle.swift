@@ -131,7 +131,6 @@ final class SpeechSubtitle: NSObject {
         AVLinearPCMBitDepthKey: 16,
         AVLinearPCMIsFloatKey: false,
         AVLinearPCMIsBigEndianKey: false,
-        AVLinearPCMIsNonInterleavedKey: false,
       ]
     )
     output.alwaysCopiesSampleData = false
