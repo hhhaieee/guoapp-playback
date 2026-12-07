@@ -2,6 +2,10 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.0.118+230
+
+- 修复 Swift 编译错误（NSMutableData append 标签、UInt32/UInt16 类型运算、Data append 写法），其余同 2.0.114：字幕按 sourceId 白名单生效、客户端+服务端双拦截、缓存 key 带 sourceId、无全局开关。
+
 ## 2.0.117+229
 
 - 修复编译错误（loadCachedSubtitle 改 async）+ Swift 兼容性处理（PCM 格式 key、AVFormatIDKey 类型转换），其余同 2.0.114：字幕按 sourceId 白名单生效、客户端+服务端双拦截、缓存 key 带 sourceId、无全局开关。

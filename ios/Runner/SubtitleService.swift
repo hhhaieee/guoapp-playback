@@ -385,7 +385,7 @@ final class SubtitleService: NSObject {
           dataBuffer, atOffset: 0, lengthAtOffsetOut: nil,
           totalLengthOut: &length, dataPointerOut: &pointer
         ) == noErr, let ptr = pointer {
-          pcm.append(ptr, count: length)
+          pcm.append(UnsafeRawPointer(ptr), length: length)
         }
       }
       if reader.status == .failed { return nil }
@@ -394,12 +394,13 @@ final class SubtitleService: NSObject {
     let sampleRate: UInt32 = 16000
     let channels: UInt32 = 1
     let bits: UInt16 = 16
-    let byteRate = sampleRate * channels * UInt32(bits / 8)
-    let blockAlign = channels * UInt16(bits / 8)
+    let bytesPerSample = UInt32(bits / 8)
+    let byteRate = sampleRate * channels * bytesPerSample
+    let blockAlign: UInt16 = UInt16(channels * bytesPerSample)
     var wav = Data()
     func appendLE<T: FixedWidthInteger>(_ value: T) {
       var v = value
-      wav.append(Data(bytes: &v, count: MemoryLayout<T>.size))
+      withUnsafeBytes(of: &v) { wav.append(contentsOf: $0) }
     }
     wav.append(contentsOf: Array("RIFF".utf8))
     appendLE(UInt32(36 + pcm.length))
