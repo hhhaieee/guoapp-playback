@@ -140,6 +140,7 @@ final class SubtitleService: NSObject {
 
   private func generate(_ args: [String: Any], result: @escaping FlutterResult) {
     let videoKey = args["videoKey"] as? String ?? ""
+    let sourceId = args["sourceId"] as? String ?? ""
     let language = args["language"] as? String ?? "ja"
     let baseUrl = args["baseUrl"] as? String ?? ""
     let token = args["token"] as? String ?? ""
@@ -153,12 +154,12 @@ final class SubtitleService: NSObject {
       if self.cancelled { result(nil); return }
       if !localPath.isEmpty {
         self.generateLocal(
-          videoKey: videoKey, language: language, baseUrl: baseUrl,
+          videoKey: videoKey, sourceId: sourceId, language: language, baseUrl: baseUrl,
           token: token, localPath: localPath, result: result
         )
       } else {
         self.generateOnline(
-          videoKey: videoKey, language: language, baseUrl: baseUrl,
+          videoKey: videoKey, sourceId: sourceId, language: language, baseUrl: baseUrl,
           token: token, url: url, headers: headers, result: result
         )
       }
@@ -167,7 +168,7 @@ final class SubtitleService: NSObject {
 
   /// 在线：把播放地址 + 请求头交给服务端，由服务端 ffmpeg 拉流抽音轨识别。
   private func generateOnline(
-    videoKey: String, language: String, baseUrl: String, token: String,
+    videoKey: String, sourceId: String, language: String, baseUrl: String, token: String,
     url: String, headers: [String: String], result: @escaping FlutterResult
   ) {
     guard let endpoint = URL(string: joined(baseUrl, "/subtitle")) else {
@@ -180,6 +181,7 @@ final class SubtitleService: NSObject {
     request.timeoutInterval = 30
     let body: [String: Any] = [
       "video_key": videoKey,
+      "source_id": sourceId,
       "language": language,
       "mode": "online",
       "url": url,
@@ -199,7 +201,7 @@ final class SubtitleService: NSObject {
 
   /// 本地：AVAssetReader 抽 16kHz 单声道 PCM WAV，multipart 上传。
   private func generateLocal(
-    videoKey: String, language: String, baseUrl: String, token: String,
+    videoKey: String, sourceId: String, language: String, baseUrl: String, token: String,
     localPath: String, result: @escaping FlutterResult
   ) {
     self.emit(progress: "正在抽取音轨…")
@@ -224,6 +226,7 @@ final class SubtitleService: NSObject {
       body.append("\(value)\r\n".data(using: .utf8)!)
     }
     field("video_key", videoKey)
+    field("source_id", sourceId)
     field("language", language)
     field("mode", "local")
     body.append("--\(boundary)\r\n".data(using: .utf8)!)

@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../app_device.dart';
 import '../../app_language.dart';
+import '../../diary_service.dart';
 import '../../local_store.dart';
 import '../../picture_in_picture.dart';
 import '../../playback_session.dart';
@@ -190,11 +191,25 @@ class _PlaybackPageState extends State<PlaybackPage> {
 
   /// 换集时自动加载已缓存字幕（仅在用户开启自动加载时）。生成仍需手动点按钮。
   String? _lastSubtitleKey;
+  String? _lastLoggedSource;
 
   void _syncSubtitle() {
     if (!Platform.isIOS || _session.audio) return;
+    // 打日志：宿主实际传来的 sourceId 原值 + 归一化值 + 白名单命中结果，
+    // 用于核对它与站源模块 manifest 里的 id 是否一致（每个片源只打一次）。
+    final rawSource = _session.subtitleSourceId;
+    if (rawSource.isNotEmpty && rawSource != _lastLoggedSource) {
+      _lastLoggedSource = rawSource;
+      final normalized = LocalStore.normalizeSourceId(rawSource);
+      DiaryService.add(
+        '[Subtitle] sourceId 探测: 原值="$rawSource" 归一化="$normalized" '
+        '命中白名单=${widget.store.subtitleEnabledFor(rawSource)} '
+        '白名单=${widget.store.subtitleSources.join(",")}',
+      );
+    }
     if (!widget.store.autoLoadSubtitle) return;
-    if (!widget.store.playbackPreferences.speechSubtitle) return;
+    // 只有命中 sourceId 白名单的片源才可能加载字幕；短剧等其它片源直接跳过。
+    if (!_session.subtitleEnabled) return;
     final key = _session.subtitleVideoKey;
     if (key.isEmpty || key == _lastSubtitleKey) return;
     _lastSubtitleKey = key;

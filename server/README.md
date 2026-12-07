@@ -3,6 +3,22 @@
 App 客户端只做「提交 + 轮询 + 缓存 + 渲染」，所有语音识别都在本服务端完成。
 客户端不申请麦克风/语音识别权限，也不碰播放器解码。
 
+## 片源白名单（重要）
+
+字幕只对指定片源生效，判断依据是片源标识 sourceId（站源模块 manifest 里的 id），
+**不看标题/内容关键词**。
+
+- 服务端白名单：`ENABLED_SUBTITLE_SOURCES=missav,insav`（逗号分隔）。
+- 短剧源 `duanju` 不列入。白名单为空时一律 403。
+- **服务端自己挡**：`/subtitle` 收到不在白名单的 `source_id` 直接返回 403，
+  不抽音轨、不生成、不占缓存——不依赖客户端藏按钮。
+- 客户端也有一份可编辑白名单（设置页「字幕片源白名单」），两道闸都要过。
+- 客户端白名单可编辑，接新站源不用重新打包；服务端白名单改环境变量即可，同样不用重新打包 App。
+
+分两步验证：
+1. 先只留 `missav`，跑通「按钮出现 → 出字幕 → 缓存 → 二次播放不请求」。
+2. 跑通后再加 `insav`，确认切到 insav 有字幕、切到短剧（`duanju`）按钮不出现且抓包无 `/subtitle` 请求。
+
 ## 接口契约
 
 统一鉴权：`Authorization: Bearer <SUBTITLE_TOKEN>`（口令由你自己定，与 Groq key 无关）。
@@ -15,7 +31,8 @@ App 客户端只做「提交 + 轮询 + 缓存 + 渲染」，所有语音识别�
 
 ```json
 {
-  "video_key": "站点|番号|集数",
+  "video_key": "sourceId|番号|集数",
+  "source_id": "missav",
   "language": "ja",
   "mode": "online",
   "url": "https://.../index.m3u8",
@@ -28,6 +45,7 @@ App 客户端只做「提交 + 轮询 + 缓存 + 渲染」，所有语音识别�
 | 字段 | 说明 |
 | --- | --- |
 | `video_key` | 同上（与在线共用同一份缓存 key） |
+| `source_id` | 片源标识，必须在服务端白名单内 |
 | `language` | `ja` / `zh` / `en` / `ko` |
 | `mode` | `local` |
 | `file` | audio.wav |
@@ -82,6 +100,7 @@ pip install fastapi uvicorn httpx python-multipart
 
 export GROQ_API_KEY=gsk_你的密钥
 export SUBTITLE_TOKEN=你自己定的口令
+export ENABLED_SUBTITLE_SOURCES=missav,insav
 export SUBTITLE_CACHE_DIR=./subtitle_cache
 
 uvicorn subtitle_server:app --host 0.0.0.0 --port 8000

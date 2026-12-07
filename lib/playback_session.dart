@@ -1903,13 +1903,15 @@ class PlaybackSession extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> setSpeechSubtitle(bool value) async {
-    if (value == _preferences.speechSubtitle) return;
-    await _savePreferences(_preferences.copyWith(speechSubtitle: value));
-    _notify();
-  }
+  /// 当前片源的 sourceId。
+  String get subtitleSourceId => detail.drama.source;
 
-  /// 字幕生成的稳定标识：站点 + 番号 + 集数（不含清晰度，在线/本地共用缓存）。
+  /// 字幕功能是否对该片源生效：只看 sourceId 白名单，没有全局开关。
+  /// 白名单为空 = 所有片源都不启用（短剧天然不会出现字幕功能）。
+  bool get subtitleEnabled => store.subtitleEnabledFor(subtitleSourceId);
+
+  /// 字幕生成的稳定标识：sourceId + 番号 + 集数（不含清晰度/镜像域名）。
+  /// 换镜像域名也命中同一份缓存。
   String get subtitleVideoKey {
     final drama = detail.drama;
     return '${drama.source}|${drama.id}|$_index';
@@ -1919,11 +1921,14 @@ class PlaybackSession extends ChangeNotifier {
   bool get subtitleLocal => _plan?.local == true;
 
   /// 触发字幕生成：由播放面板调用，集中读取服务配置与片源信息。
+  /// 非白名单片源直接返回：不请求 /subtitle、不抽音轨、不占缓存。
   Future<void> generateSubtitle() {
+    if (!subtitleEnabled) return;
     final plan = _plan;
     final isLocal = plan?.local == true;
     return SubtitleController.instance.generate(
       videoKey: subtitleVideoKey,
+      sourceId: subtitleSourceId,
       language: store.subtitleLanguage,
       baseUrl: store.subtitleServerUrl,
       token: store.subtitleToken,
@@ -1933,9 +1938,14 @@ class PlaybackSession extends ChangeNotifier {
     );
   }
 
-  /// 进入播放器时尝试加载已缓存字幕。
-  Future<bool> loadCachedSubtitle() =>
-      SubtitleController.instance.loadCached(subtitleVideoKey, store.subtitleLanguage);
+  /// 进入播放器时尝试加载已缓存字幕（仅白名单片源）。
+  Future<bool> loadCachedSubtitle() {
+    if (!subtitleEnabled) return Future.value(false);
+    return SubtitleController.instance.loadCached(
+      subtitleVideoKey,
+      store.subtitleLanguage,
+    );
+  }
 
   void setForeground(bool visible) {
     if (_closed) return;

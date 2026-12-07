@@ -35,6 +35,13 @@ SUBTITLE_TOKEN = os.environ.get("SUBTITLE_TOKEN", "")
 GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 MODEL = "whisper-large-v3-turbo"
 
+# 服务端自己的 sourceId 白名单（不在 App 包里，改了不用重新打包 App）。
+# 逗号分隔，例如 "missav,javdb"。为空时一律拒绝——绝不靠客户端藏按钮。
+ENABLED_SUBTITLE_SOURCES = {
+    s.strip() for s in os.environ.get("ENABLED_SUBTITLE_SOURCES", "").split(",")
+    if s.strip()
+}
+
 CACHE_DIR = Path(os.environ.get("SUBTITLE_CACHE_DIR", "./subtitle_cache"))
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -64,13 +71,16 @@ def _auth(authorization: str | None):
 # ---------------------------------------------------------------------------
 # 缓存
 # ---------------------------------------------------------------------------
-def _cache_path(video_key: str, language: str) -> Path:
-    digest = hashlib.sha256(f"{video_key}|{language}".encode("utf-8")).hexdigest()
+def _cache_path(video_key: str, language: str, source_id: str = "") -> Path:
+    # video_key 本身已含 sourceId，这里再显式带上，确保换镜像域名仍命中同一份。
+    digest = hashlib.sha256(
+        f"{source_id}|{video_key}|{language}".encode("utf-8")
+    ).hexdigest()
     return CACHE_DIR / f"{digest}.json"
 
 
-def _read_cache(video_key: str, language: str) -> str | None:
-    path = _cache_path(video_key, language)
+def _read_cache(video_key: str, language: str, source_id: str = "") -> str | None:
+    path = _cache_path(video_key, language, source_id)
     if not path.exists():
         return None
     try:
@@ -79,9 +89,9 @@ def _read_cache(video_key: str, language: str) -> str | None:
         return None
 
 
-def _write_cache(video_key: str, language: str, cues_json: str) -> None:
+def _write_cache(video_key: str, language: str, cues_json: str, source_id: str = "") -> None:
     try:
-        _cache_path(video_key, language).write_text(cues_json, encoding="utf-8")
+        _cache_path(video_key, language, source_id).write_text(cues_json, encoding="utf-8")
     except OSError:
         pass
 
@@ -272,7 +282,7 @@ def _translate(cues: list[dict], language: str) -> list[dict]:
     return cues
 
 
-async def _run_task(task_id: str, *, video_key: str, language: str,
+async def _run_task(task_id: str, *, video_key: str, source_id: str, language: str,
                     url: str | None, headers: dict[str, str],
                     local_audio: Path | None) -> None:
     task = TASKS[task_id]
@@ -317,13 +327,22 @@ async def _run_task(task_id: str, *, video_key: str, language: str,
                 "cues": cues,
             }
             cues_json = json.dumps(payload, ensure_ascii=False)
-            _write_cache(video_key, language, cues_json)
+            _write_cache(video_key, language, cues_json, source_id)
             task["cues"] = cues_json
             task["status"] = "done"
             task["progress"] = 1.0
     except Exception as exc:  # noqa: BLE001
         task["status"] = "failed"
         task["reason"] = str(exc)[:300]
+
+
+def _check_source(source_id: str) -> None:
+    """服务端自己挡：不命中白名单一律 403，不抽音轨、不生成、不占缓存。"""
+    raw = (source_id or "").strip().lower()
+    if ":" in raw:
+        raw = raw.split(":", 1)[1]
+    if not raw or raw not in ENABLED_SUBTITLE_SOURCES:
+        raise HTTPException(status_code=403, detail="source not enabled for subtitle")
 
 
 # ---------------------------------------------------------------------------
@@ -339,11 +358,13 @@ async def submit_subtitle(request: Request):
     if content_type.startswith("multipart/form-data"):
         form = await request.form()
         video_key = str(form.get("video_key") or "")
+        source_id = str(form.get("source_id") or "")
         language = str(form.get("language") or "ja")
         upload = form.get("file")
         if not video_key or upload is None:
             raise HTTPException(status_code=400, detail="missing video_key or file")
-        cached = _read_cache(video_key, language)
+        _check_source(source_id)  # 服务端白名单拦截，不靠客户端藏按钮
+        cached = _read_cache(video_key, language, source_id)
         if cached:
             return {"cues": cached}
         task_id = uuid.uuid4().hex
@@ -353,8 +374,8 @@ async def submit_subtitle(request: Request):
             tmp.write(data)
             tmp_path = Path(tmp.name)
         asyncio.create_task(
-            _run_task(task_id, video_key=video_key, language=language,
-                      url=None, headers={}, local_audio=tmp_path)
+            _run_task(task_id, video_key=video_key, source_id=source_id,
+                      language=language, url=None, headers={}, local_audio=tmp_path)
         )
         return {"task_id": task_id}
 
@@ -364,19 +385,21 @@ async def submit_subtitle(request: Request):
     except Exception:
         raise HTTPException(status_code=400, detail="invalid json")
     video_key = str(body.get("video_key") or "")
+    source_id = str(body.get("source_id") or "")
     language = str(body.get("language") or "ja")
     url = str(body.get("url") or "")
     headers = body.get("headers") or {}
     if not video_key or not url:
         raise HTTPException(status_code=400, detail="missing video_key or url")
-    cached = _read_cache(video_key, language)
+    _check_source(source_id)  # 服务端白名单拦截，不靠客户端藏按钮
+    cached = _read_cache(video_key, language, source_id)
     if cached:
         return {"cues": cached}
     task_id = uuid.uuid4().hex
     TASKS[task_id] = {"status": "pending", "progress": 0, "cues": "", "reason": ""}
     asyncio.create_task(
-        _run_task(task_id, video_key=video_key, language=language,
-                  url=url, headers=headers, local_audio=None)
+        _run_task(task_id, video_key=video_key, source_id=source_id,
+                  language=language, url=url, headers=headers, local_audio=None)
     )
     return {"task_id": task_id}
 

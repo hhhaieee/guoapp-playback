@@ -261,7 +261,7 @@ class PlaybackSettingsList extends StatelessWidget {
               ],
             ),
           ],
-          if (Platform.isIOS && session.preferences.speechSubtitle) ...[
+          if (Platform.isIOS && session.subtitleEnabled) ...[
             if (!session.danmakuSupported && !MediaControls.supported)
               const SizedBox(height: 8),
             ValueListenableBuilder<String>(

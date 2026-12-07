@@ -149,6 +149,7 @@ class SubtitleController extends ChangeNotifier {
   /// [localPath] 为已下载 mp4 的本地路径（非空时走本地抽音轨）。
   Future<void> generate({
     required String videoKey,
+    required String sourceId,
     required String language,
     required String baseUrl,
     required String token,
@@ -181,6 +182,7 @@ class SubtitleController extends ChangeNotifier {
     try {
       final result = await _channel.invokeMethod<Map>('generate', {
         'videoKey': videoKey,
+        'sourceId': sourceId,
         'language': language,
         'baseUrl': baseUrl.trim(),
         'token': token,

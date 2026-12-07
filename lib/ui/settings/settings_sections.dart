@@ -330,42 +330,41 @@ class SettingsSection extends StatelessWidget {
                   savePreferences(preferences.copyWith(removeAds: value)),
             ),
             if (Platform.isIOS) ...[
-              SwitchTile(
-                title: tr('AI 自动生成字幕'),
-                subtitle: tr('在播放器点「生成字幕」，由服务端识别音轨生成；生成一次后本地缓存，下次直接加载'),
-                value: preferences.speechSubtitle,
-                onChanged: (value) => savePreferences(
-                  preferences.copyWith(speechSubtitle: value),
-                ),
+              _TextSettingTile(
+                title: tr('字幕片源白名单'),
+                value: store.subtitleSourcesRaw,
+                hint: tr('填写 sourceId，多个用逗号分隔，如 missav,javdb；留空则所有片源都不启用字幕'),
+                subtitle: store.subtitleSources.isEmpty
+                    ? tr('当前为空：所有片源都不显示字幕功能')
+                    : tr('已启用：{0}', [store.subtitleSources.join(', ')]),
+                onSaved: store.setSubtitleSourcesRaw,
               ),
-              if (preferences.speechSubtitle) ...[
-                _TextSettingTile(
-                  title: tr('字幕服务地址'),
-                  value: store.subtitleServerUrl,
-                  hint: 'https://sub.example.com',
-                  onSaved: store.setSubtitleServerUrl,
-                ),
-                _TextSettingTile(
-                  title: tr('访问口令'),
-                  value: store.subtitleToken,
-                  hint: tr('服务端校验用的口令，不是 ASR 厂商密钥'),
-                  obscure: true,
-                  onSaved: store.setSubtitleToken,
-                ),
-                ValueTile<String>(
-                  title: tr('识别语种'),
-                  subtitle: tr('按片源语言选择，影响识别准确率'),
-                  options: SubtitleController.languages,
-                  value: store.subtitleLanguage,
-                  onChanged: store.setSubtitleLanguage,
-                ),
-                SwitchTile(
-                  title: tr('进入播放器自动加载字幕'),
-                  subtitle: tr('已有缓存时自动显示，不重复生成'),
-                  value: store.autoLoadSubtitle,
-                  onChanged: store.setAutoLoadSubtitle,
-                ),
-              ],
+              _TextSettingTile(
+                title: tr('字幕服务地址'),
+                value: store.subtitleServerUrl,
+                hint: 'https://sub.example.com',
+                onSaved: store.setSubtitleServerUrl,
+              ),
+              _TextSettingTile(
+                title: tr('访问口令'),
+                value: store.subtitleToken,
+                hint: tr('服务端校验用的口令，不是 ASR 厂商密钥'),
+                obscure: true,
+                onSaved: store.setSubtitleToken,
+              ),
+              ValueTile<String>(
+                title: tr('识别语种'),
+                subtitle: tr('按片源语言选择，影响识别准确率'),
+                options: SubtitleController.languages,
+                value: store.subtitleLanguage,
+                onChanged: store.setSubtitleLanguage,
+              ),
+              SwitchTile(
+                title: tr('进入播放器自动加载字幕'),
+                subtitle: tr('已有缓存时自动显示，不重复生成'),
+                value: store.autoLoadSubtitle,
+                onChanged: store.setAutoLoadSubtitle,
+              ),
             ],
           ],
         ),
@@ -1007,6 +1006,7 @@ class _TextSettingTile extends StatelessWidget {
     required this.value,
     required this.hint,
     required this.onSaved,
+    this.subtitle,
     this.obscure = false,
   });
 
@@ -1014,6 +1014,7 @@ class _TextSettingTile extends StatelessWidget {
   final String value;
   final String hint;
   final Future<void> Function(String) onSaved;
+  final String? subtitle;
   final bool obscure;
 
   Future<void> _edit(BuildContext context) async {
@@ -1052,6 +1053,7 @@ class _TextSettingTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SettingsTile(
     title: title,
+    subtitle: subtitle,
     value: value.isEmpty
         ? tr('未设置')
         : obscure

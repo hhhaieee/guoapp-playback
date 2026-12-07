@@ -606,6 +606,36 @@ class LocalStore extends ChangeNotifier {
   bool get autoLoadSubtitle => _flag('autoLoadSubtitle', true);
   Future<void> setAutoLoadSubtitle(bool value) =>
       _setting('autoLoadSubtitle', value);
+
+  /// 字幕功能生效的片源白名单（sourceId，逗号/换行分隔）。
+  /// 分两步验证：第一步只放 missav 跑通链路，跑通后再在设置里加 insav。
+  /// 短剧源 duanju 不放。白名单可在此编辑，不用重新打包。
+  String get subtitleSourcesRaw =>
+      _settings['subtitleSources'] as String? ?? 'missav';
+  Future<void> setSubtitleSourcesRaw(String value) =>
+      _setting('subtitleSources', value);
+
+  /// 解析后的白名单集合（已去空格、忽略空项）。
+  Set<String> get subtitleSources => subtitleSourcesRaw
+      .split(RegExp(r'[,，\n;；]'))
+      .map((e) => e.trim())
+      .where((e) => e.isNotEmpty)
+      .toSet();
+
+  /// sourceId 归一化：去大小写、去 module:/source: 前缀，容忍宿主传带前缀的值。
+  static String normalizeSourceId(String id) {
+    var v = id.trim().toLowerCase();
+    final colon = v.indexOf(':');
+    if (colon >= 0 && colon < v.length - 1) v = v.substring(colon + 1);
+    return v;
+  }
+
+  /// 指定片源是否允许字幕。白名单为空 = 一律不启用。
+  bool subtitleEnabledFor(String sourceId) {
+    if (sourceId.isEmpty) return false;
+    final normalized = normalizeSourceId(sourceId);
+    return subtitleSources.any((s) => normalizeSourceId(s) == normalized);
+  }
   bool get exploreBanner => _flag('exploreBanner', true);
   bool get pureBlack => _flag('pureBlack', false);
   bool get blurCoversButton => _flag('blurCoversButton', true);

@@ -525,10 +525,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           fit: session.videoFit,
           style: session.danmakuStyle,
         ),
-        SubtitleOverlay(
-          positionProvider: () => session.currentPosition,
-          bottomInset: 72,
-        ),
+        if (session.subtitleEnabled)
+          SubtitleOverlay(
+            positionProvider: () => session.currentPosition,
+            bottomInset: 72,
+          ),
         SwipeControls(
           session: session,
           enabled: full && !locked,
