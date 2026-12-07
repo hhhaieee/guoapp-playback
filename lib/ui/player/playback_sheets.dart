@@ -7,7 +7,7 @@ import '../../app_language.dart';
 import '../../media_controls.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
-import '../../speech_subtitle.dart';
+import '../../subtitle_controller.dart';
 import '../settings/settings_rows.dart';
 import '../theme/app_theme.dart';
 import 'cast_page.dart';
@@ -261,26 +261,72 @@ class PlaybackSettingsList extends StatelessWidget {
               ],
             ),
           ],
-          if (Platform.isIOS) ...[
+          if (Platform.isIOS && session.preferences.speechSubtitle) ...[
             if (!session.danmakuSupported && !MediaControls.supported)
               const SizedBox(height: 8),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(tr('AI 实时识别字幕')),
-              subtitle: Text(
-                tr('麦克风识别外放语音显示字幕（需开扬声器），支持中/日/英'),
-                style: TextStyle(fontSize: 12, color: label.color),
+            ValueListenableBuilder<String>(
+              valueListenable: SubtitleController.instance.state,
+              builder: (context, status, _) =>
+                  ValueListenableBuilder<String>(
+                valueListenable: SubtitleController.instance.progressText,
+                builder: (context, progress, _) {
+                  final configured = session.store.subtitleServerUrl.trim().isNotEmpty;
+                  final working = status == 'working';
+                  final subtitle = !configured
+                      ? tr('未配置字幕服务，请先在「我的→播放」填写服务地址')
+                      : working && progress.isNotEmpty
+                      ? progress
+                      : status == 'done'
+                      ? tr('已生成，字幕会自动显示在画面上')
+                      : status == 'failed'
+                      ? SubtitleController.instance.note.value
+                      : tr('由服务端识别音轨生成，一次生成后本地缓存');
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: working
+                        ? const SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Icon(Icons.subtitles,
+                            color: configured ? label.color : Colors.orange),
+                    title: Text(tr('生成字幕')),
+                    subtitle: Text(
+                      subtitle,
+                      style: TextStyle(fontSize: 12, color: label.color),
+                    ),
+                    enabled: configured && !working,
+                    onTap: configured && !working
+                        ? () => _change(() => session.generateSubtitle())
+                        : null,
+                  );
+                },
               ),
-              value: session.preferences.speechSubtitle,
-              onChanged: (value) =>
-                  _change(() => session.setSpeechSubtitle(value)),
             ),
-            if (session.preferences.speechSubtitle)
-              ValueTile<String>(
-                title: tr('识别语言'),
-                options: SpeechSubtitle.languages,
-                value: session.store.speechLanguage,
-                onChanged: session.store.setSpeechLanguage,
+            ValueTile<String>(
+              title: tr('识别语种'),
+              options: SubtitleController.languages,
+              value: session.store.subtitleLanguage,
+              onChanged: (value) async {
+                await session.store.setSubtitleLanguage(value);
+                await SubtitleController.instance.reset();
+                await session.loadCachedSubtitle();
+              },
+            ),
+            if (SubtitleController.instance.state.value == 'done')
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.refresh, color: label.color),
+                title: Text(tr('重新生成字幕')),
+                subtitle: Text(
+                  tr('清除当前字幕并重新生成（服务端可能仍命中缓存）'),
+                  style: TextStyle(fontSize: 12, color: label.color),
+                ),
+                onTap: () => _change(() async {
+                  await SubtitleController.instance.reset();
+                  await session.generateSubtitle();
+                }),
               ),
           ],
           if (MediaControls.supported) ...[

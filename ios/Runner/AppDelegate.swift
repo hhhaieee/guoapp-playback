@@ -28,8 +28,8 @@ private func notifyVolumeSessionWillActivate() {
   private var airplayChannel: FlutterMethodChannel?
   private var airplayPlayer: AVPlayer?
   private var airplayVC: AirplayPlayerViewController?
-  // AI 实时识别字幕：端上语音识别视频音轨，默认关闭，不抢播放器音频会话。
-  private var speechSubtitle: SpeechSubtitle?
+  // AI 自动生成字幕：客户端提交音轨/片源到自建服务端，所有识别在服务端完成。
+  private var subtitleService: SubtitleService?
 
   private var keyWindow: UIWindow? {
     UIApplication.shared.connectedScenes
@@ -235,8 +235,8 @@ private func notifyVolumeSessionWillActivate() {
       }
       airplayChannel = channel
     }
-    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "SpeechSubtitle") {
-      speechSubtitle = SpeechSubtitle(messenger: registrar.messenger())
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "SubtitleService") {
+      subtitleService = SubtitleService(messenger: registrar.messenger())
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "DeviceSettings") {
       let channel = FlutterMethodChannel(name: "duanju/device", binaryMessenger: registrar.messenger())

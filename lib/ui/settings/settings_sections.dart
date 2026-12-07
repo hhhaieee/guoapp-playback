@@ -16,7 +16,7 @@ import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../resource_settings.dart';
 import '../../resource_settings_editor.dart';
-import '../../speech_subtitle.dart';
+import '../../subtitle_controller.dart';
 import '../../window_on_top.dart';
 import '../app_scope.dart';
 import '../player/danmaku_settings.dart';
@@ -331,21 +331,41 @@ class SettingsSection extends StatelessWidget {
             ),
             if (Platform.isIOS) ...[
               SwitchTile(
-                title: tr('AI 实时识别字幕'),
-                subtitle: tr('播放时通过麦克风识别外放语音并显示字幕，支持中文/日语/英语；需开启扬声器并授权麦克风与语音识别'),
+                title: tr('AI 自动生成字幕'),
+                subtitle: tr('在播放器点「生成字幕」，由服务端识别音轨生成；生成一次后本地缓存，下次直接加载'),
                 value: preferences.speechSubtitle,
                 onChanged: (value) => savePreferences(
                   preferences.copyWith(speechSubtitle: value),
                 ),
               ),
-              if (preferences.speechSubtitle)
-                ValueTile<String>(
-                  title: tr('识别语言'),
-                  subtitle: tr('切换后重新进入播放器生效'),
-                  options: SpeechSubtitle.languages,
-                  value: store.speechLanguage,
-                  onChanged: store.setSpeechLanguage,
+              if (preferences.speechSubtitle) ...[
+                _TextSettingTile(
+                  title: tr('字幕服务地址'),
+                  value: store.subtitleServerUrl,
+                  hint: 'https://sub.example.com',
+                  onSaved: store.setSubtitleServerUrl,
                 ),
+                _TextSettingTile(
+                  title: tr('访问口令'),
+                  value: store.subtitleToken,
+                  hint: tr('服务端校验用的口令，不是 ASR 厂商密钥'),
+                  obscure: true,
+                  onSaved: store.setSubtitleToken,
+                ),
+                ValueTile<String>(
+                  title: tr('识别语种'),
+                  subtitle: tr('按片源语言选择，影响识别准确率'),
+                  options: SubtitleController.languages,
+                  value: store.subtitleLanguage,
+                  onChanged: store.setSubtitleLanguage,
+                ),
+                SwitchTile(
+                  title: tr('进入播放器自动加载字幕'),
+                  subtitle: tr('已有缓存时自动显示，不重复生成'),
+                  value: store.autoLoadSubtitle,
+                  onChanged: store.setAutoLoadSubtitle,
+                ),
+              ],
             ],
           ],
         ),
@@ -977,6 +997,67 @@ class _Note extends StatelessWidget {
         color: Theme.of(context).colorScheme.onSurfaceVariant,
       ),
     ),
+  );
+}
+
+/// 通用文本设置项：点击弹输入框，保存后回调。
+class _TextSettingTile extends StatelessWidget {
+  const _TextSettingTile({
+    required this.title,
+    required this.value,
+    required this.hint,
+    required this.onSaved,
+    this.obscure = false,
+  });
+
+  final String title;
+  final String value;
+  final String hint;
+  final Future<void> Function(String) onSaved;
+  final bool obscure;
+
+  Future<void> _edit(BuildContext context) async {
+    final controller = TextEditingController(text: value);
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text(title),
+        content: SizedBox(
+          width: 420,
+          child: FormTextField(
+            controller: controller,
+            autofocus: true,
+            obscure: obscure,
+            url: !obscure,
+            onSubmitted: (text) => Navigator.pop(context, text.trim()),
+            decoration: InputDecoration(hintText: hint),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(tr('取消')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, controller.text.trim()),
+            child: Text(tr('保存')),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (saved != null) await onSaved(saved);
+  }
+
+  @override
+  Widget build(BuildContext context) => SettingsTile(
+    title: title,
+    value: value.isEmpty
+        ? tr('未设置')
+        : obscure
+        ? '••••••'
+        : value,
+    onTap: () => _edit(context),
   );
 }
 

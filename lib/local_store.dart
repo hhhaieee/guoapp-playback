@@ -585,11 +585,27 @@ class LocalStore extends ChangeNotifier {
   /// 聚合搜索 18+ 开关：关=只搜普通站源，开=只搜 18+ 站源。
   bool get aggregateAdult => _flag('aggregateAdult', false);
 
-  /// AI 实时识别字幕的语言（BCP-47）。默认简体中文。
-  String get speechLanguage =>
-      _settings['speechLanguage'] as String? ?? 'zh-CN';
-  Future<void> setSpeechLanguage(String value) =>
-      _setting('speechLanguage', value);
+  /// AI 字幕识别语种（服务端 ASR 用）。默认日语。
+  String get subtitleLanguage =>
+      _settings['subtitleLanguage'] as String? ?? 'ja';
+  Future<void> setSubtitleLanguage(String value) =>
+      _setting('subtitleLanguage', value);
+
+  /// AI 字幕服务端地址（自建服务端，如 https://sub.example.com）。
+  String get subtitleServerUrl =>
+      _settings['subtitleServerUrl'] as String? ?? '';
+  Future<void> setSubtitleServerUrl(String value) =>
+      _setting('subtitleServerUrl', value);
+
+  /// AI 字幕服务访问口令（服务端校验用，不是 ASR 厂商密钥）。
+  String get subtitleToken => _settings['subtitleToken'] as String? ?? '';
+  Future<void> setSubtitleToken(String value) =>
+      _setting('subtitleToken', value);
+
+  /// 进入播放器时自动加载已缓存字幕（生成仍由用户手动点按钮）。
+  bool get autoLoadSubtitle => _flag('autoLoadSubtitle', true);
+  Future<void> setAutoLoadSubtitle(bool value) =>
+      _setting('autoLoadSubtitle', value);
   bool get exploreBanner => _flag('exploreBanner', true);
   bool get pureBlack => _flag('pureBlack', false);
   bool get blurCoversButton => _flag('blurCoversButton', true);

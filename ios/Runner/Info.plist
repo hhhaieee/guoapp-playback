@@ -41,10 +41,6 @@
 	</dict>
 	<key>NSFaceIDUsageDescription</key>
 	<string>用于解锁已隐藏的 18+ 片源</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>用于实时识别视频语音生成字幕，支持中文、日语、英语</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>用于采集外放的视频声音以实时识别字幕（需开启扬声器），音频仅用于本机字幕识别</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于搜索并连接同一 Wi-Fi 下的电视或盒子进行投屏</string>
 	<key>NSBonjourServices</key>

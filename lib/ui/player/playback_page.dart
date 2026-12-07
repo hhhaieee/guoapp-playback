@@ -10,7 +10,7 @@ import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../picture_in_picture.dart';
 import '../../playback_session.dart';
-import '../../speech_subtitle.dart';
+import '../../subtitle_controller.dart';
 import '../../volume_keys_hud.dart';
 import '../app_scope.dart';
 import 'audio_player_page.dart';
@@ -65,7 +65,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _pip.addListener(_pipChanged);
     _pip.onAction = _action;
     _bind();
-    if (Platform.isIOS) unawaited(SpeechSubtitle.instance.refreshSupported());
+    if (Platform.isIOS) unawaited(SubtitleController.instance.loadStyle());
     WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
   }
 
@@ -80,7 +80,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
     if (_pip.window) unawaited(_restore());
     unawaited(_playing?.cancel());
     unawaited(_pipPosition?.cancel());
-    unawaited(SpeechSubtitle.instance.stop());
+    unawaited(SubtitleController.instance.reset());
     _pageScope.dispose();
     if (_padFullscreen.value) _applyPadFullscreen(false);
     _padFullscreen.dispose();
@@ -92,6 +92,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
   void _changed() {
     _bind();
     _sync();
+    _syncSubtitle();
     final wide = _measure();
     final audio = _session.audio;
     if (wide != _wideVideo || audio != _audio) {
@@ -185,29 +186,24 @@ class _PlaybackPageState extends State<PlaybackPage> {
       position: session.player.state.position,
     );
     _pip.resize(session.aspectRatio);
-    _syncSpeech();
   }
 
-  /// store 变化（如字幕开关/语言）时同步字幕状态；setEnabled 内部已去重。
+  /// 换集时自动加载已缓存字幕（仅在用户开启自动加载时）。生成仍需手动点按钮。
+  String? _lastSubtitleKey;
+
+  void _syncSubtitle() {
+    if (!Platform.isIOS || _session.audio) return;
+    if (!widget.store.autoLoadSubtitle) return;
+    if (!widget.store.playbackPreferences.speechSubtitle) return;
+    final key = _session.subtitleVideoKey;
+    if (key.isEmpty || key == _lastSubtitleKey) return;
+    _lastSubtitleKey = key;
+    unawaited(_session.loadCachedSubtitle());
+  }
+
+  /// store 变化时无需再自动同步字幕：新方案由用户在播放器面板手动点「生成字幕」。
   void _storeChanged() {
     if (!mounted) return;
-    _syncSpeech();
-  }
-
-  /// AI 实时字幕：仅 iOS + 非音频 + 偏好开启时启动识别。
-  /// 走麦克风听外放，不依赖媒体地址；Dart 单例按语言去重，切换语言会重启。
-  void _syncSpeech() {
-    final enabled =
-        Platform.isIOS &&
-        !_session.audio &&
-        widget.store.playbackPreferences.speechSubtitle;
-    unawaited(
-      SpeechSubtitle.instance.setEnabled(
-        enabled: enabled,
-        url: enabled ? 'microphone' : '',
-        language: widget.store.speechLanguage,
-      ),
-    );
   }
 
   void _pipChanged() {

@@ -18,6 +18,7 @@ import 'models.dart';
 import 'playback_loader.dart';
 import 'playback_preferences.dart';
 import 'playback_preloader.dart';
+import 'subtitle_controller.dart';
 import 'playback_recovery.dart';
 
 final _mpvHardwareLog = RegExp(
@@ -1907,6 +1908,34 @@ class PlaybackSession extends ChangeNotifier {
     await _savePreferences(_preferences.copyWith(speechSubtitle: value));
     _notify();
   }
+
+  /// 字幕生成的稳定标识：站点 + 番号 + 集数（不含清晰度，在线/本地共用缓存）。
+  String get subtitleVideoKey {
+    final drama = detail.drama;
+    return '${drama.source}|${drama.id}|$_index';
+  }
+
+  /// 当前集是否用本地文件播放。
+  bool get subtitleLocal => _plan?.local == true;
+
+  /// 触发字幕生成：由播放面板调用，集中读取服务配置与片源信息。
+  Future<void> generateSubtitle() {
+    final plan = _plan;
+    final isLocal = plan?.local == true;
+    return SubtitleController.instance.generate(
+      videoKey: subtitleVideoKey,
+      language: store.subtitleLanguage,
+      baseUrl: store.subtitleServerUrl,
+      token: store.subtitleToken,
+      onlineUrl: isLocal ? null : speechMediaUrl,
+      headers: isLocal ? null : plan?.headers,
+      localPath: isLocal ? speechMediaUrl : null,
+    );
+  }
+
+  /// 进入播放器时尝试加载已缓存字幕。
+  Future<bool> loadCachedSubtitle() =>
+      SubtitleController.instance.loadCached(subtitleVideoKey, store.subtitleLanguage);
 
   void setForeground(bool visible) {
     if (_closed) return;
