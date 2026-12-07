@@ -12,5 +12,4 @@ Pod::Spec.new do |spec|
   spec.vendored_frameworks = 'whisper.xcframework'
   spec.static_framework = true
   spec.frameworks = 'Foundation', 'Metal', 'MetalKit', 'Accelerate'
-  spec.libraries = 'c++'
 end

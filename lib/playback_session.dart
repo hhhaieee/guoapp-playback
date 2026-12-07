@@ -1917,6 +1917,13 @@ class PlaybackSession extends ChangeNotifier {
     return '${drama.source}|${drama.id}|$_index';
   }
 
+  /// 片源内唯一 id：番号 + 集数（不含 sourceId，sourceId 单独传）。
+  /// 与 sourceId 拼接后等于 subtitleVideoKey，保证缓存 key 兼容。
+  String get subtitleVideoId {
+    final drama = detail.drama;
+    return '${drama.id}|$_index';
+  }
+
   /// 当前集是否用本地文件播放。
   bool get subtitleLocal => _plan?.local == true;
 
@@ -1986,7 +1993,7 @@ class PlaybackSession extends ChangeNotifier {
     if (!subtitleEnabled) return false;
     return SubtitleController.instance.loadCached(
       sourceId: subtitleSourceId,
-      videoId: subtitleVideoKey,
+      videoId: subtitleVideoId,
       language: store.subtitleLanguage,
     );
   }
