@@ -23,6 +23,7 @@ final class SpeechSubtitle: NSObject {
 
   private var generation: Int = 0
   private var running = false
+  private var tapInstalled = false
   private var lastEmit: Date = .distantPast
   private var lastText = ""
   private var language = "zh-CN"
@@ -129,12 +130,41 @@ final class SpeechSubtitle: NSObject {
     request.requiresOnDeviceRecognition = false
     request.taskHint = .dictation
 
+    // 关键修复：装 tap 前必须配置音频会话为 .playAndRecord 并激活。
+    // 播放器正用 .playback 占用会话，未切换时 inputNode 的总线格式为
+    // sampleRate=0 / channelCount=0，此时 installTap 会抛 AVAE_RaiseException
+    // → SIGABRT 直接闪退（且是 ObjC 异常，Swift do/catch 捕不到）。
+    // .mixWithOthers 让视频声音继续外放，避免打断播放。
+    do {
+      let session = AVAudioSession.sharedInstance()
+      try session.setCategory(
+        .playAndRecord,
+        mode: .default,
+        options: [.defaultToSpeaker, .mixWithOthers, .allowBluetooth]
+      )
+      try session.setActive(true, options: .notifyOthersOnDeactivation)
+    } catch {
+      finish(gen: gen, status: "error", reason: "audio session: \(error.localizedDescription)")
+      return
+    }
+
     let inputNode = audioEngine.inputNode
     let format = inputNode.outputFormat(forBus: 0)
+    // 格式兜底：会话切错/硬件异常时仍可能拿到 0 采样率，直接判失败而不装 tap。
+    guard format.sampleRate > 0, format.channelCount > 0 else {
+      finish(gen: gen, status: "unsupported", reason: "input format unavailable")
+      return
+    }
+    // 用系统总线格式装 tap；若已残留旧 tap 先移除，避免重复安装抛异常。
+    if tapInstalled {
+      inputNode.removeTap(onBus: 0)
+      tapInstalled = false
+    }
     inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
       guard let self, self.generation == gen, self.running else { return }
       request.append(buffer)
     }
+    tapInstalled = true
 
     audioEngine.prepare()
     do {
@@ -175,7 +205,10 @@ final class SpeechSubtitle: NSObject {
     generation += 1
     if audioEngine.isRunning {
       audioEngine.stop()
+    }
+    if tapInstalled {
       audioEngine.inputNode.removeTap(onBus: 0)
+      tapInstalled = false
     }
     task?.cancel()
     task = nil
@@ -189,7 +222,10 @@ final class SpeechSubtitle: NSObject {
     running = false
     if audioEngine.isRunning {
       audioEngine.stop()
+    }
+    if tapInstalled {
       audioEngine.inputNode.removeTap(onBus: 0)
+      tapInstalled = false
     }
     task?.cancel()
     task = nil
