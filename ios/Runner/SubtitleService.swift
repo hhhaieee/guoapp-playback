@@ -79,8 +79,8 @@ final class SubtitleService: NSObject {
 
   private func readStyle() -> [String: Any] {
     func num(_ key: String, _ fallback: Double) -> Double {
-      let v = defaults.double(forKey: key)
-      return v == 0 ? fallback : v
+      guard let v = defaults.object(forKey: key) as? NSNumber else { return fallback }
+      return v.doubleValue
     }
     return [
       StyleKey.fontSize: num(StyleKey.fontSize, 17),
@@ -362,13 +362,13 @@ final class SubtitleService: NSObject {
       return nil
     }
     guard let track = asset.tracks(withMediaType: .audio).first else { return nil }
+    // 只写必要 key：16bit 整型 PCM 默认就是 little-endian、非浮点，
+    // 避免 AVLinearPCMIsFloatKey / AVLinearPCMIsBigEndianKey 在某些 SDK 下的可用性问题。
     let settings: [String: Any] = [
-      AVFormatIDKey: kAudioFormatLinearPCM,
+      AVFormatIDKey: Int(kAudioFormatLinearPCM),
       AVSampleRateKey: 16000,
       AVNumberOfChannelsKey: 1,
       AVLinearPCMBitDepthKey: 16,
-      AVLinearPCMIsFloatKey: false,
-      AVLinearPCMIsBigEndianKey: false,
     ]
     let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
     output.alwaysCopiesSampleData = false

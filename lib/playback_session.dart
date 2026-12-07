@@ -1922,11 +1922,11 @@ class PlaybackSession extends ChangeNotifier {
 
   /// 触发字幕生成：由播放面板调用，集中读取服务配置与片源信息。
   /// 非白名单片源直接返回：不请求 /subtitle、不抽音轨、不占缓存。
-  Future<void> generateSubtitle() {
+  Future<void> generateSubtitle() async {
     if (!subtitleEnabled) return;
     final plan = _plan;
     final isLocal = plan?.local == true;
-    return SubtitleController.instance.generate(
+    await SubtitleController.instance.generate(
       videoKey: subtitleVideoKey,
       sourceId: subtitleSourceId,
       language: store.subtitleLanguage,
@@ -1939,8 +1939,8 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   /// 进入播放器时尝试加载已缓存字幕（仅白名单片源）。
-  Future<bool> loadCachedSubtitle() {
-    if (!subtitleEnabled) return Future.value(false);
+  Future<bool> loadCachedSubtitle() async {
+    if (!subtitleEnabled) return false;
     return SubtitleController.instance.loadCached(
       subtitleVideoKey,
       store.subtitleLanguage,
