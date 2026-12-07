@@ -264,7 +264,10 @@ class SearchTabState extends State<SearchTab> {
       _aggregateQuery = query;
       _suggestions = const [];
     });
+    final adult = widget.store.aggregateAdult;
     for (final site in widget.store.sources) {
+      // 聚合 18+ 开关：关只搜普通站源，开只搜 18+ 站源。
+      if (site.adult != adult) continue;
       final result = _AggregateSiteResult(site);
       result.feed = DramaFeed(
         load: (page, force) async {
@@ -395,7 +398,11 @@ class SearchTabState extends State<SearchTab> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '聚合搜索',
+                        enabled
+                            ? (widget.store.aggregateAdult
+                                  ? '聚合搜索 · 仅 18+'
+                                  : '聚合搜索 · 普通资源')
+                            : '聚合搜索',
                         style: theme.textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.w700,
                         ),
@@ -407,6 +414,30 @@ class SearchTabState extends State<SearchTab> {
                           color: colors.onSurfaceVariant,
                         ),
                       ),
+                      // 隐藏片源锁开启时隐藏 18+ 开关（已锁定就不提供 18+ 聚合）。
+                      if (enabled && !widget.store.adultLocked)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SizedBox(
+                                height: 20,
+                                child: Switch(
+                                  value: widget.store.aggregateAdult,
+                                  onChanged: _toggleAggregateAdult,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                '18+ 聚合搜索',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -417,6 +448,20 @@ class SearchTabState extends State<SearchTab> {
         ),
       ),
     );
+  }
+
+  void _toggleAggregateAdult(bool value) {
+    // 先写入偏好再重搜：_runAggregateSearch 会读 aggregateAdult 决定站源范围。
+    unawaited(
+      widget.store.setAggregateAdult(value).then((_) {
+        if (!mounted) return;
+        _clearAggregateResults();
+        final query = _aggregateQuery.isNotEmpty ? _aggregateQuery : _submitted;
+        if (query.isNotEmpty) _runAggregateSearch(query);
+        setState(() {});
+      }),
+    );
+    setState(() {});
   }
 
   void _toggleAggregate(bool value) {

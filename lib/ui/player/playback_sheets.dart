@@ -259,8 +259,24 @@ class PlaybackSettingsList extends StatelessWidget {
               ],
             ),
           ],
+          if (Platform.isIOS) ...[
+            if (!session.danmakuSupported && !MediaControls.supported)
+              const SizedBox(height: 8),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(tr('AI 实时识别字幕')),
+              subtitle: Text(
+                tr('本机识别语音显示字幕，不联网；首次开启需授权'),
+                style: TextStyle(fontSize: 12, color: label.color),
+              ),
+              value: session.preferences.speechSubtitle,
+              onChanged: (value) =>
+                  _change(() => session.setSpeechSubtitle(value)),
+            ),
+          ],
           if (MediaControls.supported) ...[
-            if (!session.danmakuSupported) const SizedBox(height: 8),
+            if (!session.danmakuSupported && !Platform.isIOS)
+              const SizedBox(height: 8),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(tr('后台播放')),

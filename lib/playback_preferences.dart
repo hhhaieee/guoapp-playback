@@ -162,6 +162,7 @@ class PlaybackPreferences {
     this.prebufferSize = PrebufferSize.off,
     this.removeAds = true,
     this.actionButton = PlayerActionButton.pip,
+    this.speechSubtitle = false,
   });
 
   final double speed;
@@ -204,6 +205,9 @@ class PlaybackPreferences {
   final bool removeAds;
   final PlayerActionButton actionButton;
 
+  /// AI 实时识别字幕：系统端上语音识别视频音轨并叠加字幕，默认关闭。
+  final bool speechSubtitle;
+
   bool preopens({required bool television}) => preopen ?? !television;
 
   PlaybackPreferences copyWith({
@@ -243,6 +247,7 @@ class PlaybackPreferences {
     PrebufferSize? prebufferSize,
     bool? removeAds,
     PlayerActionButton? actionButton,
+    bool? speechSubtitle,
   }) => PlaybackPreferences(
     speed: speed ?? this.speed,
     quality: quality ?? this.quality,
@@ -280,6 +285,7 @@ class PlaybackPreferences {
     prebufferSize: prebufferSize ?? this.prebufferSize,
     removeAds: removeAds ?? this.removeAds,
     actionButton: actionButton ?? this.actionButton,
+    speechSubtitle: speechSubtitle ?? this.speechSubtitle,
   );
 
   Map<String, dynamic> toJson() => {
@@ -319,7 +325,9 @@ class PlaybackPreferences {
     if (!desktopBindings.isDefault) 'desktopBindings': desktopBindings.toJson(),
     'prebufferSize': prebufferSize.name,
     'removeAds': removeAds,
-    if (actionButton != PlayerActionButton.pip) 'actionButton': actionButton.name,
+    if (actionButton != PlayerActionButton.pip)
+      'actionButton': actionButton.name,
+    if (speechSubtitle) 'speechSubtitle': true,
   };
 
   factory PlaybackPreferences.fromJson(Map<String, dynamic> value) {
@@ -397,6 +405,7 @@ class PlaybackPreferences {
       actionButton:
           PlayerActionButton.values.asNameMap()[value['actionButton']] ??
           PlayerActionButton.pip,
+      speechSubtitle: value['speechSubtitle'] as bool? ?? false,
     );
   }
 }

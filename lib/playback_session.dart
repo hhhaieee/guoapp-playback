@@ -401,6 +401,14 @@ class PlaybackSession extends ChangeNotifier {
   bool get danmakuSupported => SourceSite.byId(detail.drama.source).danmaku;
   bool get danmakuEnabled => _danmakuEnabled;
   bool get backgroundPlayback => _backgroundPlayback;
+
+  /// AI 实时字幕用：当前已打开剧集的可播放地址。本地文件也支持（AVAssetReader 可读）。
+  String get speechMediaUrl {
+    final plan = _plan;
+    if (plan == null || _openedIndex != _index) return '';
+    return _mediaUrl(player, plan);
+  }
+
   PlaybackPreferences get preferences => _preferences;
   DanmakuStyle get danmakuStyle => DanmakuStyle.of(store.playbackPreferences);
   bool get hasPrevious => _index > 0;
@@ -1891,6 +1899,12 @@ class PlaybackSession extends ChangeNotifier {
         autoPictureInPicture: value ? false : null,
       ),
     );
+    _notify();
+  }
+
+  Future<void> setSpeechSubtitle(bool value) async {
+    if (value == _preferences.speechSubtitle) return;
+    await _savePreferences(_preferences.copyWith(speechSubtitle: value));
     _notify();
   }
 

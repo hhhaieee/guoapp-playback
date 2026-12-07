@@ -32,6 +32,7 @@ import 'player_status.dart';
 import 'fade_presence.dart';
 import 'player_surface.dart';
 import 'player_video.dart';
+import 'speech_subtitle_overlay.dart';
 import 'swipe_controls.dart';
 import 'window_fullscreen.dart';
 import 'player_input.dart';
@@ -524,6 +525,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           fit: session.videoFit,
           style: session.danmakuStyle,
         ),
+        const SpeechSubtitleOverlay(bottom: 72),
         SwipeControls(
           session: session,
           enabled: full && !locked,
@@ -1361,7 +1363,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     final offset = _selecting ? 0 : segmentStart;
     final current =
         session.index >= offset &&
-              session.index < offset + visibleEpisodes.length
+            session.index < offset + visibleEpisodes.length
         ? session.index - offset
         : -1;
     final all = _selected.length == allEpisodes.length;

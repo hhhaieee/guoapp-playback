@@ -315,8 +315,7 @@ class SettingsSection extends StatelessWidget {
               title: tr('长视频预缓冲'),
               subtitle: tr('播放时从当前位置向后预先缓存到本机，弱网拖动与连续观看更流畅；短剧仍预加载后续 3-4 集'),
               options: {
-                for (final size in PrebufferSize.values)
-                  size: size.label,
+                for (final size in PrebufferSize.values) size: size.label,
               },
               value: preferences.prebufferSize,
               onChanged: (value) =>
@@ -329,6 +328,15 @@ class SettingsSection extends StatelessWidget {
               onChanged: (value) =>
                   savePreferences(preferences.copyWith(removeAds: value)),
             ),
+            if (Platform.isIOS)
+              SwitchTile(
+                title: tr('AI 实时识别字幕'),
+                subtitle: tr('在本机识别视频语音并显示字幕，不联网不耗流量；默认关闭，首次开启需授权语音识别'),
+                value: preferences.speechSubtitle,
+                onChanged: (value) => savePreferences(
+                  preferences.copyWith(speechSubtitle: value),
+                ),
+              ),
           ],
         ),
       if ((Platform.isAndroid || Platform.isIOS) && !television)
@@ -356,9 +364,8 @@ class SettingsSection extends StatelessWidget {
                   ? tr('左边缘调亮度，右边缘调音量，中间上下滑切集')
                   : tr('横屏全屏时上滑播放下一集，下滑播放上一集'),
               value: preferences.swipeEpisodes,
-              onChanged: (value) => savePreferences(
-                preferences.copyWith(swipeEpisodes: value),
-              ),
+              onChanged: (value) =>
+                  savePreferences(preferences.copyWith(swipeEpisodes: value)),
             ),
             SwitchTile(
               title: tr('竖屏自动隐藏播控'),
@@ -789,7 +796,10 @@ class SettingsSection extends StatelessWidget {
           title: '数据源诊断',
           subtitle: '逐源探测可用性，定位卡在哪一步，可一键关闭异常源',
           icon: Icons.monitor_heart_outlined,
-          onTap: () => open('数据源诊断', (_) => SourceDiagnosisView(store: store, open: open)),
+          onTap: () => open(
+            '数据源诊断',
+            (_) => SourceDiagnosisView(store: store, open: open),
+          ),
         ),
         SettingsTile(
           title: tr('播放调试日记'),
@@ -1036,10 +1046,12 @@ class _LeaveBehaviorCard extends StatelessWidget {
   }
 
   void _select(_LeaveMode mode) {
-    onChanged(preferences.copyWith(
-      backgroundPlayback: mode == _LeaveMode.background,
-      autoPictureInPicture: mode == _LeaveMode.pip,
-    ));
+    onChanged(
+      preferences.copyWith(
+        backgroundPlayback: mode == _LeaveMode.background,
+        autoPictureInPicture: mode == _LeaveMode.pip,
+      ),
+    );
   }
 
   Widget _option(
@@ -1064,7 +1076,9 @@ class _LeaveBehaviorCard extends StatelessWidget {
         child: Icon(
           icon,
           size: 22,
-          color: selected ? colors.onPrimaryContainer : colors.onSecondaryContainer,
+          color: selected
+              ? colors.onPrimaryContainer
+              : colors.onSecondaryContainer,
         ),
       ),
       title: Text(title),
@@ -1128,14 +1142,14 @@ class _LeaveBehaviorCard extends StatelessWidget {
                     Text(
                       tr('离开应用后'),
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     Text(
                       tr('以下三种方式互斥，只能选择其中一项'),
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
+                        color: colors.onSurfaceVariant,
+                      ),
                     ),
                   ],
                 ),

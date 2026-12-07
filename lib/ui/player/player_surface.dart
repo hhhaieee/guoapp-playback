@@ -24,6 +24,7 @@ import 'playback_sheets.dart';
 import 'player_lock.dart';
 import 'player_status.dart';
 import 'player_video.dart';
+import 'speech_subtitle_overlay.dart';
 import 'swipe_controls.dart';
 
 String formatClock(Duration value) {
@@ -370,6 +371,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
               fit: _session.videoFit,
               style: _session.danmakuStyle,
             ),
+            const SpeechSubtitleOverlay(),
             if (widget.touch)
               Listener(
                 behavior: HitTestBehavior.translucent,

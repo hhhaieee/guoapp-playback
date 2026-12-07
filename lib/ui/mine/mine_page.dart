@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core_bridge.dart';
 import '../../download_converter.dart';
 import '../../merge_queue.dart';
 import '../../download_overview.dart';
@@ -118,15 +119,16 @@ class MinePage extends StatelessWidget {
       ),
       GroupCard(
         children: [
-          for (final group in const [
-            SettingsGroup.proxy,
-            SettingsGroup.diagnostics,
-          ])
-            SettingsTile(
-              icon: group.icon,
-              title: group.label,
-              onTap: () => _openGroup(context, group),
-            ),
+          ProxyQuickToggle(
+            store: store,
+            repository: AppScope.of(context).repository,
+            onOpen: () => _openGroup(context, SettingsGroup.proxy),
+          ),
+          SettingsTile(
+            icon: SettingsGroup.diagnostics.icon,
+            title: SettingsGroup.diagnostics.label,
+            onTap: () => _openGroup(context, SettingsGroup.diagnostics),
+          ),
         ],
       ),
       GroupCard(
@@ -142,9 +144,7 @@ class MinePage extends StatelessWidget {
   );
 
   Widget _phone(BuildContext context) => ListView(
-    padding: EdgeInsets.only(
-      bottom: MediaQuery.paddingOf(context).bottom + 16,
-    ),
+    padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 16),
     children: [
       const PageHeader(title: '我的'),
       Padding(
@@ -165,9 +165,7 @@ class MinePage extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: 16,
-            children: [
-              _entries(context),
-            ],
+            children: [_entries(context)],
           ),
         ),
       ),
@@ -176,12 +174,15 @@ class MinePage extends StatelessWidget {
 
   Widget _television(BuildContext context) {
     final page = SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(televisionInset, 14, televisionInset, 27),
+      padding: const EdgeInsets.fromLTRB(
+        televisionInset,
+        14,
+        televisionInset,
+        27,
+      ),
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          minHeight: MediaQuery.sizeOf(context).height -
-              televisionInset -
-              41,
+          minHeight: MediaQuery.sizeOf(context).height - televisionInset - 41,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -334,4 +335,90 @@ class _TelevisionEntry extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 我的页「代理」行：点标题进入代理设置，右侧开关一键在「直连」与
+/// 「手动代理里已填的地址」之间切换（仅管理员）。
+class ProxyQuickToggle extends StatefulWidget {
+  const ProxyQuickToggle({
+    super.key,
+    required this.store,
+    required this.repository,
+    required this.onOpen,
+  });
+  final LocalStore store;
+  final AppRepository repository;
+  final VoidCallback onOpen;
+
+  @override
+  State<ProxyQuickToggle> createState() => _ProxyQuickToggleState();
+}
+
+class _ProxyQuickToggleState extends State<ProxyQuickToggle> {
+  bool _on = false;
+  bool _busy = false;
+
+  bool get _admin => widget.store.profile.admin && !widget.store.locked;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final settings = await widget.repository.resourceSettings();
+      if (!mounted) return;
+      setState(
+        () => _on =
+            settings.proxyMode == 'manual' && settings.proxyUrl.isNotEmpty,
+      );
+    } catch (_) {
+      if (mounted) setState(() => _on = false);
+    }
+  }
+
+  Future<void> _toggle(bool value) async {
+    if (_busy || !_admin) return;
+    setState(() => _busy = true);
+    try {
+      final settings = await widget.repository.resourceSettings();
+      if (!value) {
+        await widget.repository.saveResourceSettings(
+          settings.copyWith(proxyMode: 'direct'),
+        );
+      } else if (settings.proxyUrl.isEmpty) {
+        // 未填过手动代理地址：引导去代理设置页填写。
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('请先在代理设置里填好代理地址')));
+          widget.onOpen();
+        }
+      } else {
+        await widget.repository.saveResourceSettings(
+          settings.copyWith(proxyMode: 'manual'),
+        );
+      }
+      if (mounted) setState(() => _on = value);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('代理切换失败，请重试')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SettingsTile(
+    icon: SettingsGroup.proxy.icon,
+    title: SettingsGroup.proxy.label,
+    subtitle: _on ? '已开启手动代理' : '直连',
+    trailing: Switch(value: _on, onChanged: _admin ? _toggle : null),
+    onTap: widget.onOpen,
+  );
 }

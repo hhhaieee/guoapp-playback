@@ -10,6 +10,7 @@ import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../picture_in_picture.dart';
 import '../../playback_session.dart';
+import '../../speech_subtitle.dart';
 import '../../volume_keys_hud.dart';
 import '../app_scope.dart';
 import 'audio_player_page.dart';
@@ -63,6 +64,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _pip.addListener(_pipChanged);
     _pip.onAction = _action;
     _bind();
+    if (Platform.isIOS) unawaited(SpeechSubtitle.instance.refreshSupported());
     WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
   }
 
@@ -76,6 +78,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
     if (_pip.window) unawaited(_restore());
     unawaited(_playing?.cancel());
     unawaited(_pipPosition?.cancel());
+    unawaited(SpeechSubtitle.instance.stop());
     _pageScope.dispose();
     if (_padFullscreen.value) _applyPadFullscreen(false);
     _padFullscreen.dispose();
@@ -180,6 +183,25 @@ class _PlaybackPageState extends State<PlaybackPage> {
       position: session.player.state.position,
     );
     _pip.resize(session.aspectRatio);
+    _syncSpeech();
+  }
+
+  /// AI 实时字幕：仅 iOS + 非音频 + 偏好开启时启动端上识别。
+  /// Dart 单例按 URL 去重，切集（URL 变化）会自动重启并从头识别。
+  void _syncSpeech() {
+    final session = _session;
+    final enabled =
+        Platform.isIOS &&
+        !session.audio &&
+        widget.store.playbackPreferences.speechSubtitle;
+    final url = enabled ? session.speechMediaUrl : '';
+    unawaited(
+      SpeechSubtitle.instance.setEnabled(
+        enabled: enabled && url.isNotEmpty,
+        url: url,
+        positionMs: url.isEmpty ? 0 : (session.currentPosition * 1000).round(),
+      ),
+    );
   }
 
   void _pipChanged() {

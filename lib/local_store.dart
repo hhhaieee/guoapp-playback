@@ -573,9 +573,14 @@ class LocalStore extends ChangeNotifier {
     final value = _settings['startupTab'];
     return _startupTabs.contains(value) ? value as String : 'explore';
   }
+
   bool get historyTab => _flag('historyTab', true);
+
   /// 聚合搜索：一次搜索所有可用站源并汇总结果。
   bool get aggregateSearch => _flag('aggregateSearch', false);
+
+  /// 聚合搜索 18+ 开关：关=只搜普通站源，开=只搜 18+ 站源。
+  bool get aggregateAdult => _flag('aggregateAdult', false);
   bool get exploreBanner => _flag('exploreBanner', true);
   bool get pureBlack => _flag('pureBlack', false);
   bool get blurCoversButton => _flag('blurCoversButton', true);
@@ -805,6 +810,8 @@ class LocalStore extends ChangeNotifier {
   Future<void> setHistoryTab(bool value) => _setting('historyTab', value);
   Future<void> setAggregateSearch(bool value) =>
       _setting('aggregateSearch', value);
+  Future<void> setAggregateAdult(bool value) =>
+      _setting('aggregateAdult', value);
   Future<void> setExploreBanner(bool value) => _setting('exploreBanner', value);
   Future<void> setSlidePages(bool value) => _setting('slidePages', value);
   Future<void> setPureBlack(bool value) => _setting('pureBlack', value);
@@ -1291,7 +1298,8 @@ class LocalStore extends ChangeNotifier {
       };
       final states = <String, FollowState>{
         for (final drama in snapshot.favorites)
-          drama.id: snapshot.followStates[drama.id] ?? FollowState.initial(drama),
+          drama.id:
+              snapshot.followStates[drama.id] ?? FollowState.initial(drama),
       };
       final history = snapshot.history.toList()
         ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
@@ -1306,10 +1314,7 @@ class LocalStore extends ChangeNotifier {
         activeFavoriteIds: favorites.keys.toSet(),
         activeSearchKeys: activeSearchKeys,
       );
-      final nextUserSettings = {
-        ..._userSettings,
-        'recentSearches': searches,
-      };
+      final nextUserSettings = {..._userSettings, 'recentSearches': searches};
       await _write(_userFile(_current, 'followStates'), {
         for (final entry in states.entries) entry.key: entry.value.toJson(),
       });
@@ -1632,7 +1637,8 @@ class LocalStore extends ChangeNotifier {
       final searches = library['recentSearches'] as List? ?? [];
       if (searches.length > webDavMaxRecentSearches ||
           searches.any(
-            (value) => value is! String || value.runes.length > webDavMaxSearchRunes,
+            (value) =>
+                value is! String || value.runes.length > webDavMaxSearchRunes,
           )) {
         throw FormatException(tr('备份搜索记录无效'));
       }
