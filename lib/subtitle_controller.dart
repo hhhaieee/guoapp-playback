@@ -191,7 +191,7 @@ class SubtitleController extends ChangeNotifier {
         'headers': headers ?? const <String, String>{},
       });
       if (result == null)
-        throw const PlatformException(code: 'empty', message: '服务无响应');
+        throw PlatformException(code: 'empty', message: '服务无响应');
       final map = result.cast<String, dynamic>();
 
       // 直接命中服务端已有结果（服务端侧缓存）。
@@ -202,7 +202,7 @@ class SubtitleController extends ChangeNotifier {
       }
       final taskId = map['taskId'] as String? ?? '';
       if (taskId.isEmpty)
-        throw const PlatformException(code: 'no_task', message: '服务未返回任务号');
+        throw PlatformException(code: 'no_task', message: '服务未返回任务号');
       _taskId = taskId;
       _startPolling(baseUrl.trim(), token, taskId);
     } on MissingPluginException {

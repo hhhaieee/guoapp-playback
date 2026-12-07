@@ -2,6 +2,10 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.0.115+227
+
+- 修复 2.0.113/2.0.114 的编译错误（Dart 3.13 下 `PlatformException` 非 const 构造），其余同 2.0.114：字幕按 sourceId 白名单生效，客户端+服务端双拦截，缓存 key 带 sourceId，无全局开关。
+
 ## 2.0.114+226
 
 - 字幕功能改为只对指定片源生效，判断依据为片源标识 sourceId（站源模块 manifest 的 id），不看标题/内容关键词。
