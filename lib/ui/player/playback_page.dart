@@ -66,7 +66,10 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _pip.addListener(_pipChanged);
     _pip.onAction = _action;
     _bind();
-    if (Platform.isIOS) unawaited(SubtitleController.instance.loadStyle());
+    if (Platform.isIOS) {
+      unawaited(SubtitleController.instance.loadStyle());
+      unawaited(SubtitleController.instance.refreshModelStatus());
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
   }
 

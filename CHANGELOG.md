@@ -2,6 +2,16 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.0.119+231
+
+- **字幕改为纯本地离线识别**：删除服务端（server/ 全部移除），改用 whisper.cpp v1.9.6 端上识别，不联网、不申请麦克风权限、不用系统语音识别。
+- 集成 whisper.xcframework（Metal，静态库，CI 编译并缓存），本地 pod 引入；模型 ggml-small-q5_1（约 181MB）/ base（约 57MB）首次下载到 Documents/models，hf-mirror 优先、断点续传、大小+sha256 校验。
+- 音轨抽取：本地 mp4 用 AVAssetReader；在线 m3u8/远程 mp4 用 AVURLAsset(HTTPHeaderFields)+AVAssetExportSession 导出 m4a 再读 PCM，绝不直接对远程 URL 用 Reader。点生成时先重取播放地址（直链会过期）。
+- 5 分钟分块 whisper_full（no_context/token_timestamps/translate=false/abort 可取消），块偏移逐块累加；幻觉三道过滤、重叠裁剪、长句断行、时长封顶；缓存 key=sha256(sourceId|videoId|lang)。
+- 设置页：删除「字幕服务地址」「访问口令」，新增「识别模型」下载/切换与语种选择；白名单默认 missav,insav，短剧不出现字幕功能（不渲染按钮/不抽音轨/不占缓存）。
+- 生成支持取消/断点续传进度、屏幕常亮提示、无音轨/模型未下载/失效地址明确提示。
+- 修复：进入播放器时音量图标闪现（延长音频初始化静默窗口覆盖会话跳变）。
+
 ## 2.0.118+230
 
 - 修复 Swift 编译错误（NSMutableData append 标签、UInt32/UInt16 类型运算、Data append 写法），其余同 2.0.114：字幕按 sourceId 白名单生效、客户端+服务端双拦截、缓存 key 带 sourceId、无全局开关。

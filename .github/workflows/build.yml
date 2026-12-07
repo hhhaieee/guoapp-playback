@@ -117,6 +117,16 @@ jobs:
             native/build/ios/mpv/Mpv
             native/build/ios/mpv/stamp
           key: ios-mpv-${{ runner.os }}-${{ hashFiles('native/ios_mpv/*', 'pubspec.lock') }}
+      - name: Cache whisper.cpp xcframework
+        uses: actions/cache@v4
+        with:
+          path: |
+            ios/Whisper/whisper.xcframework
+            native/build/whisper/stamp
+            native/build/whisper/src
+            native/build/whisper/build-ios-device
+            native/build/whisper/build-ios-sim
+          key: ios-whisper-${{ runner.os }}-${{ hashFiles('native/whisper/build.py') }}-v1.9.6
       - name: Build unsigned iOS packages
         run: python scripts/build_ios.py
       - uses: actions/upload-artifact@v4

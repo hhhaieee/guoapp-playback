@@ -585,22 +585,11 @@ class LocalStore extends ChangeNotifier {
   /// 聚合搜索 18+ 开关：关=只搜普通站源，开=只搜 18+ 站源。
   bool get aggregateAdult => _flag('aggregateAdult', false);
 
-  /// AI 字幕识别语种（服务端 ASR 用）。默认日语。
+  /// 本地字幕识别语种。默认跟随片源（ja），可手动指定 ja/zh/en/auto。
   String get subtitleLanguage =>
       _settings['subtitleLanguage'] as String? ?? 'ja';
   Future<void> setSubtitleLanguage(String value) =>
       _setting('subtitleLanguage', value);
-
-  /// AI 字幕服务端地址（自建服务端，如 https://sub.example.com）。
-  String get subtitleServerUrl =>
-      _settings['subtitleServerUrl'] as String? ?? '';
-  Future<void> setSubtitleServerUrl(String value) =>
-      _setting('subtitleServerUrl', value);
-
-  /// AI 字幕服务访问口令（服务端校验用，不是 ASR 厂商密钥）。
-  String get subtitleToken => _settings['subtitleToken'] as String? ?? '';
-  Future<void> setSubtitleToken(String value) =>
-      _setting('subtitleToken', value);
 
   /// 进入播放器时自动加载已缓存字幕（生成仍由用户手动点按钮）。
   bool get autoLoadSubtitle => _flag('autoLoadSubtitle', true);
@@ -608,10 +597,10 @@ class LocalStore extends ChangeNotifier {
       _setting('autoLoadSubtitle', value);
 
   /// 字幕功能生效的片源白名单（sourceId，逗号/换行分隔）。
-  /// 分两步验证：第一步只放 missav 跑通链路，跑通后再在设置里加 insav。
-  /// 短剧源 duanju 不放。白名单可在此编辑，不用重新打包。
+  /// 默认 missav,insav（站源模块 manifest 的 id 原文）；短剧源 duanju 不列。
+  /// 白名单可在此编辑，接新站源不用重新打包。
   String get subtitleSourcesRaw =>
-      _settings['subtitleSources'] as String? ?? 'missav';
+      _settings['subtitleSources'] as String? ?? 'missav,insav';
   Future<void> setSubtitleSourcesRaw(String value) =>
       _setting('subtitleSources', value);
 

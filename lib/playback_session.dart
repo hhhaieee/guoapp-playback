@@ -1920,30 +1920,74 @@ class PlaybackSession extends ChangeNotifier {
   /// 当前集是否用本地文件播放。
   bool get subtitleLocal => _plan?.local == true;
 
-  /// 触发字幕生成：由播放面板调用，集中读取服务配置与片源信息。
-  /// 非白名单片源直接返回：不请求 /subtitle、不抽音轨、不占缓存。
+  /// 重新取一次当前可用的播放地址与请求头。
+  /// 这类站源直链带签名、约 1 小时过期；点「生成字幕」时必须刷新，
+  /// 否则用户停久了再点会拿到已失效的 403 地址。只解析、不干扰当前播放。
+  Future<PlaybackPlan?> refreshSubtitlePlayUrl() async {
+    if (_closed || index < 0 || index >= detail.episodes.length) return null;
+    try {
+      return await _loader.load(
+        detail.drama,
+        detail.episodes[index],
+        quality: _quality,
+        online: _online,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 触发本地字幕生成：由播放面板调用。
+  /// 非白名单片源直接返回：不抽音轨、不读模型、不写缓存。
   Future<void> generateSubtitle() async {
     if (!subtitleEnabled) return;
     final plan = _plan;
     final isLocal = plan?.local == true;
-    await SubtitleController.instance.generate(
-      videoKey: subtitleVideoKey,
+
+    String playUrl = '';
+    Map<String, String> headers = const {};
+    String? localPath;
+
+    if (isLocal) {
+      localPath = speechMediaUrl;
+    } else {
+      // 在线片源：先重新取一次地址（直链带签名会过期）。
+      final fresh = await refreshSubtitlePlayUrl();
+      final effective = fresh ?? plan;
+      if (effective == null) {
+        DiaryService.add('[Subtitle] 重新取播放地址失败');
+        await SubtitleController.instance.generate(GenerateRequest(
+          sourceId: subtitleSourceId,
+          videoId: subtitleVideoId,
+          playUrl: '',
+          headers: const {},
+          lang: store.subtitleLanguage,
+        ));
+        return;
+      }
+      playUrl = effective.decryptedOrRawUrl.isNotEmpty
+          ? effective.decryptedOrRawUrl
+          : effective.url;
+      headers = effective.headers;
+    }
+
+    await SubtitleController.instance.generate(GenerateRequest(
       sourceId: subtitleSourceId,
-      language: store.subtitleLanguage,
-      baseUrl: store.subtitleServerUrl,
-      token: store.subtitleToken,
-      onlineUrl: isLocal ? null : speechMediaUrl,
-      headers: isLocal ? null : plan?.headers,
-      localPath: isLocal ? speechMediaUrl : null,
-    );
+      videoId: subtitleVideoId,
+      playUrl: playUrl,
+      headers: headers,
+      lang: store.subtitleLanguage,
+      localPath: localPath,
+    ));
   }
 
   /// 进入播放器时尝试加载已缓存字幕（仅白名单片源）。
   Future<bool> loadCachedSubtitle() async {
     if (!subtitleEnabled) return false;
     return SubtitleController.instance.loadCached(
-      subtitleVideoKey,
-      store.subtitleLanguage,
+      sourceId: subtitleSourceId,
+      videoId: subtitleVideoKey,
+      language: store.subtitleLanguage,
     );
   }
 

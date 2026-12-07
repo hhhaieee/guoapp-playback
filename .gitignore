@@ -12,6 +12,7 @@ windows/runner/duanju_core.h
 linux/runner/libduanju_core.so
 linux/runner/libduanju_core.h
 ios/DuanjuCore/*.xcframework/
+ios/Whisper/*.xcframework/
 .wrangler/
 *.test
 *.out

@@ -264,44 +264,56 @@ class PlaybackSettingsList extends StatelessWidget {
           if (Platform.isIOS && session.subtitleEnabled) ...[
             if (!session.danmakuSupported && !MediaControls.supported)
               const SizedBox(height: 8),
-            ValueListenableBuilder<String>(
-              valueListenable: SubtitleController.instance.state,
-              builder: (context, status, _) =>
+            ValueListenableBuilder<Map<String, dynamic>>(
+              valueListenable: SubtitleController.instance.modelStatus,
+              builder: (context, modelStatus, _) =>
                   ValueListenableBuilder<String>(
-                valueListenable: SubtitleController.instance.progressText,
-                builder: (context, progress, _) {
-                  final configured = session.store.subtitleServerUrl.trim().isNotEmpty;
-                  final working = status == 'working';
-                  final subtitle = !configured
-                      ? tr('未配置字幕服务，请先在「我的→播放」填写服务地址')
-                      : working && progress.isNotEmpty
-                      ? progress
-                      : status == 'done'
-                      ? tr('已生成，字幕会自动显示在画面上')
-                      : status == 'failed'
-                      ? SubtitleController.instance.note.value
-                      : tr('由服务端识别音轨生成，一次生成后本地缓存');
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: working
-                        ? const SizedBox(
-                            width: 24,
-                            height: 24,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Icon(Icons.subtitles,
-                            color: configured ? label.color : Colors.orange),
-                    title: Text(tr('生成字幕')),
-                    subtitle: Text(
-                      subtitle,
-                      style: TextStyle(fontSize: 12, color: label.color),
-                    ),
-                    enabled: configured && !working,
-                    onTap: configured && !working
-                        ? () => _change(() => session.generateSubtitle())
-                        : null,
-                  );
-                },
+                valueListenable: SubtitleController.instance.state,
+                builder: (context, status, _) =>
+                    ValueListenableBuilder<String>(
+                  valueListenable: SubtitleController.instance.progressText,
+                  builder: (context, progress, _) {
+                    final ready = SubtitleController.instance.modelReady;
+                    final working = status == 'working';
+                    final subtitle = !ready
+                        ? tr('识别模型未下载，请到「我的→播放→识别模型」下载')
+                        : working && progress.isNotEmpty
+                        ? progress
+                        : status == 'done'
+                        ? tr('已生成，字幕会自动显示在画面上')
+                        : status == 'failed'
+                        ? SubtitleController.instance.note.value
+                        : tr('本机识别音轨生成，一次生成后本地缓存；生成期间请保持屏幕亮着');
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: working
+                          ? const SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Icon(Icons.subtitles,
+                              color: ready ? label.color : Colors.orange),
+                      title: Text(tr('生成字幕')),
+                      subtitle: Text(
+                        subtitle,
+                        style: TextStyle(fontSize: 12, color: label.color),
+                      ),
+                      enabled: ready && !working,
+                      onTap: ready && !working
+                          ? () => _change(() => session.generateSubtitle())
+                          : null,
+                      trailing: working
+                          ? IconButton(
+                              icon: const Icon(Icons.close),
+                              tooltip: tr('取消生成'),
+                              onPressed: () =>
+                                  SubtitleController.instance.cancel(),
+                            )
+                          : null,
+                    );
+                  },
+                ),
               ),
             ),
             ValueTile<String>(
@@ -320,7 +332,7 @@ class PlaybackSettingsList extends StatelessWidget {
                 leading: Icon(Icons.refresh, color: label.color),
                 title: Text(tr('重新生成字幕')),
                 subtitle: Text(
-                  tr('清除当前字幕并重新生成（服务端可能仍命中缓存）'),
+                  tr('清除当前字幕并重新识别（已有缓存会直接加载）'),
                   style: TextStyle(fontSize: 12, color: label.color),
                 ),
                 onTap: () => _change(() async {

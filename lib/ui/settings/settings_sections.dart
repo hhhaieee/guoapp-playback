@@ -333,28 +333,32 @@ class SettingsSection extends StatelessWidget {
               _TextSettingTile(
                 title: tr('字幕片源白名单'),
                 value: store.subtitleSourcesRaw,
-                hint: tr('填写 sourceId，多个用逗号分隔，如 missav,javdb；留空则所有片源都不启用字幕'),
+                hint: tr('填写 sourceId，多个用逗号分隔，如 missav,insav；留空则所有片源都不启用字幕'),
                 subtitle: store.subtitleSources.isEmpty
                     ? tr('当前为空：所有片源都不显示字幕功能')
                     : tr('已启用：{0}', [store.subtitleSources.join(', ')]),
                 onSaved: store.setSubtitleSourcesRaw,
               ),
-              _TextSettingTile(
-                title: tr('字幕服务地址'),
-                value: store.subtitleServerUrl,
-                hint: 'https://sub.example.com',
-                onSaved: store.setSubtitleServerUrl,
-              ),
-              _TextSettingTile(
-                title: tr('访问口令'),
-                value: store.subtitleToken,
-                hint: tr('服务端校验用的口令，不是 ASR 厂商密钥'),
-                obscure: true,
-                onSaved: store.setSubtitleToken,
+              ValueListenableBuilder<Map<String, dynamic>>(
+                valueListenable: SubtitleController.instance.modelStatus,
+                builder: (context, status, _) {
+                  final selected = status['selected'] as String? ?? 'small';
+                  final label = selected == 'base' ? tr('快速（base）') : tr('标准（small）');
+                  final ready = SubtitleController.instance.modelReady;
+                  return SettingsTile(
+                    title: tr('识别模型'),
+                    value: '$label · ${ready ? tr('已下载') : tr('未下载')}',
+                    subtitle: tr('本地离线识别，首次需下载模型；标准精度更高、速度较慢'),
+                    onTap: () => showDialog(
+                      context: context,
+                      builder: (_) => const _ModelDialog(),
+                    ),
+                  );
+                },
               ),
               ValueTile<String>(
                 title: tr('识别语种'),
-                subtitle: tr('按片源语言选择，影响识别准确率'),
+                subtitle: tr('默认跟随片源，也可手动指定'),
                 options: SubtitleController.languages,
                 value: store.subtitleLanguage,
                 onChanged: store.setSubtitleLanguage,
@@ -997,6 +1001,108 @@ class _Note extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// 识别模型选择/下载对话框。
+class _ModelDialog extends StatefulWidget {
+  const _ModelDialog();
+
+  @override
+  State<_ModelDialog> createState() => _ModelDialogState();
+}
+
+class _ModelDialogState extends State<_ModelDialog> {
+  @override
+  void initState() {
+    super.initState();
+    SubtitleController.instance.refreshModelStatus();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<Map<String, dynamic>>(
+      valueListenable: SubtitleController.instance.modelStatus,
+      builder: (context, status, _) =>
+          ValueListenableBuilder<String>(
+        valueListenable: SubtitleController.instance.progressText,
+        builder: (context, progressText, _) {
+          final selected = status['selected'] as String? ?? 'small';
+          final working = SubtitleController.instance.state.value == 'working';
+          return AlertDialog(
+            title: Text(tr('识别模型')),
+            content: SizedBox(
+              width: 320,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final type in ['base', 'small'])
+                    _modelRow(context, status, type, selected, working),
+                  if (working && progressText.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(progressText,
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                    LinearProgressIndicator(
+                        value: SubtitleController.instance.progress.value),
+                  ],
+                  const SizedBox(height: 12),
+                  Text(
+                    tr('模型下载到应用文档目录，不打包进安装包；base 约 57MB 快但精度一般，small 约 181MB 精度更高'),
+                    style: TextStyle(
+                        fontSize: 11,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              if (working)
+                TextButton(
+                  onPressed: () => SubtitleController.instance.cancelDownload(),
+                  child: Text(tr('取消下载')),
+                ),
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: Text(tr('关闭')),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _modelRow(BuildContext context, Map<String, dynamic> status,
+      String type, String selected, bool working) {
+    final m = status[type];
+    final ready = m is Map && m['ready'] == true;
+    final downloaded = m is Map ? (m['downloadedBytes'] as num?)?.toInt() ?? 0 : 0;
+    final expected = m is Map ? (m['expectedBytes'] as num?)?.toInt() ?? 0 : 0;
+    final name = type == 'base' ? tr('快速 base') : tr('标准 small');
+    final sizeText = expected > 0
+        ? '${(downloaded / 1024 / 1024).toStringAsFixed(0)}/${(expected / 1024 / 1024).toStringAsFixed(0)} MB'
+        : '';
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text('$name${selected == type ? ' · ${tr('当前使用')}' : ''}'),
+      subtitle: Text(ready ? tr('已下载') : tr('未下载 $sizeText')),
+      trailing: ready
+          ? (selected == type
+              ? Icon(Icons.check_circle,
+                  color: Theme.of(context).colorScheme.primary)
+              : TextButton(
+                  onPressed: () => SubtitleController.instance.setModel(type),
+                  child: Text(tr('使用')),
+                ))
+          : TextButton(
+              onPressed: working
+                  ? null
+                  : () => SubtitleController.instance.downloadModel(type),
+              child: Text(tr('下载')),
+            ),
+    );
+  }
 }
 
 /// 通用文本设置项：点击弹输入框，保存后回调。

@@ -116,6 +116,8 @@ def main():
     if not flutter or not shutil.which('pod'):
         raise SystemExit('请安装 Flutter 和 CocoaPods。')
     run([flutter, 'pub', 'get', '--enforce-lockfile'])
+    # Build the local whisper.cpp xcframework before CocoaPods picks it up.
+    run([sys.executable, str(root / 'native/whisper/build.py')])
     run(['pod', 'install'], cwd=root / 'ios')
     run([sys.executable, str(root / 'native/ios_mpv/build.py')])
     output = root / 'dist' / 'ios'
