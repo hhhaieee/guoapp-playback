@@ -429,8 +429,11 @@ class LocalStore extends ChangeNotifier {
   /// 是否存在任何成人片源。
   bool get hasAdultSources => SourceSite.allValues.any((site) => site.adult);
 
-  Future<void> setAdultLockEnabled(bool value) =>
-      _setting('adultLockEnabled', value);
+  Future<void> setAdultLockEnabled(bool value) async {
+    await _setting('adultLockEnabled', value);
+    // 隐藏片源锁开启后，聚合搜索强制回到普通站源。
+    if (value) await setAggregateAdult(false);
+  }
 
   /// 本次会话内解锁成人片源（不持久化，重启后重新锁定）。
   void unlockAdult() {

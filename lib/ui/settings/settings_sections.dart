@@ -331,7 +331,7 @@ class SettingsSection extends StatelessWidget {
             if (Platform.isIOS)
               SwitchTile(
                 title: tr('AI 实时识别字幕'),
-                subtitle: tr('在本机识别视频语音并显示字幕，不联网不耗流量；默认关闭，首次开启需授权语音识别'),
+                subtitle: tr('优先在本机识别视频语音并显示字幕，不支持时回退系统识别；默认关闭，首次开启需授权语音识别'),
                 value: preferences.speechSubtitle,
                 onChanged: (value) => savePreferences(
                   preferences.copyWith(speechSubtitle: value),

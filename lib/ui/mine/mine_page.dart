@@ -385,8 +385,9 @@ class _ProxyQuickToggleState extends State<ProxyQuickToggle> {
     try {
       final settings = await widget.repository.resourceSettings();
       if (!value) {
+        // 关闭开关回到默认「自动」模式，而不是直连。
         await widget.repository.saveResourceSettings(
-          settings.copyWith(proxyMode: 'direct'),
+          settings.copyWith(proxyMode: 'auto'),
         );
       } else if (settings.proxyUrl.isEmpty) {
         // 未填过手动代理地址：引导去代理设置页填写。
@@ -417,7 +418,7 @@ class _ProxyQuickToggleState extends State<ProxyQuickToggle> {
   Widget build(BuildContext context) => SettingsTile(
     icon: SettingsGroup.proxy.icon,
     title: SettingsGroup.proxy.label,
-    subtitle: _on ? '已开启手动代理' : '直连',
+    subtitle: _on ? '已开启手动代理' : '自动',
     trailing: Switch(value: _on, onChanged: _admin ? _toggle : null),
     onTap: widget.onOpen,
   );

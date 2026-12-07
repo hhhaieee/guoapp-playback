@@ -9,10 +9,9 @@ import Flutter
 /// - 用 SFSpeechAudioBufferRecognitionRequest + appendAudioSampleBuffer 直接喂
 ///   AVAssetReader 读出的音频 CMSampleBuffer，**不走麦克风**，因此不抢占播放器的
 ///   AVAudioSession，不影响 mpv 的正常播放与后台播放。
-/// - requiresOnDeviceRecognition = true：端上识别，不联网、不上传音频、不耗流量。
-///   若设备不支持端上中文识别则回调 unsupported，安静降级不显示字幕。
+/// - 端上识别优先；设备不支持端上中文识别时自动降级到系统在线识别，保证功能真正可用。
 /// - 音频抽轨在串行后台队列进行；识别回调切回主线程后统一节流再发往 Dart。
-/// - 任何环节失败都只回调 error/unsupported，绝不抛到 UI 线程、绝不影响播放。
+/// - 任何环节失败都只回调 error/unsupported（带 reason），绝不抛到 UI 线程、绝不影响播放。
 final class SpeechSubtitle: NSObject {
   private let channel: FlutterMethodChannel
   private let workQueue = DispatchQueue(label: "duanju.speech.work", qos: .utility)
@@ -37,7 +36,7 @@ final class SpeechSubtitle: NSObject {
       guard let self else { result(nil); return }
       switch call.method {
       case "supported":
-        result(self.supported)
+        result(self.recognitionAvailable)
       case "authorize":
         self.authorize { result($0) }
       case "start":
@@ -57,10 +56,15 @@ final class SpeechSubtitle: NSObject {
     stopLocked()
   }
 
-  /// 设备是否支持端上（离线）中文识别。仅端上可用时才启用，保证不耗流量。
-  private var supported: Bool {
+  /// 语音识别是否可用。只要系统识别器可用即可：端上不支持时走在线兜底。
+  private var recognitionAvailable: Bool {
     guard let recognizer, recognizer.isAvailable else { return false }
-    return recognizer.supportsOnDeviceRecognition
+    return true
+  }
+
+  /// 是否优先使用端上（离线）识别。端上不可用时回退在线，避免功能完全失效。
+  private var preferOnDevice: Bool {
+    recognizer?.supportsOnDeviceRecognition ?? false
   }
 
   private func authorize(_ completion: @escaping (Bool) -> Void) {
@@ -78,15 +82,16 @@ final class SpeechSubtitle: NSObject {
 
   func start(_ args: [String: Any]) {
     guard let url = args["url"] as? String, !url.isEmpty,
-          let mediaURL = URL(string: url), supported else {
-      emit(status: "unsupported")
+          let mediaURL = URL(string: url), recognitionAvailable else {
+      emit(status: "unsupported", reason: "recognition unavailable or bad url")
       return
     }
     let positionMs = (args["positionMs"] as? NSNumber)?.doubleValue ?? 0
 
     authorize { [weak self] ok in
-      guard let self, ok else {
-        self?.emit(status: "denied")
+      guard let self else { return }
+      guard ok else {
+        self.emit(status: "denied", reason: "speech authorization denied")
         return
       }
       self.workQueue.async { self.begin(mediaURL: mediaURL, positionMs: positionMs) }
@@ -103,16 +108,30 @@ final class SpeechSubtitle: NSObject {
     lastEmit = .distantPast
 
     let asset = AVURLAsset(url: mediaURL)
-    // 用同步的 tracks(withMediaType:)（loadTracks 是 async，不能在串行队列里同步调用）。
-    guard let track = asset.tracks(withMediaType: .audio).first else {
-      finish(gen: gen, status: "unsupported")
+
+    // 关键修复：网络视频的音轨信息必须异步加载。同步的 tracks(withMediaType:)
+    // 在远端资源尚未就绪时返回空数组，会直接误判 unsupported，字幕永远不出。
+    // 用 loadValuesAsynchronously（全 iOS 版本支持）+ 信号量在后台队列等待，
+    // completion 由 AVFoundation 在自己的队列回调，不会与 workQueue 死锁。
+    let trackSem = DispatchSemaphore(value: 0)
+    asset.loadValuesAsynchronously(forKeys: ["tracks"]) { trackSem.signal() }
+    if trackSem.wait(timeout: .now() + 10) == .timedOut {
+      finish(gen: gen, status: "error", reason: "load audio track timeout")
       return
     }
+    var trackError: NSError?
+    let status = asset.statusOfValue(forKey: "tracks", error: &trackError)
+    guard status == .loaded, let track = asset.tracks(withMediaType: .audio).first else {
+      let detail = trackError?.localizedDescription ?? "no audio track (HLS/live may be unsupported)"
+      finish(gen: gen, status: "unsupported", reason: detail)
+      return
+    }
+
     let reader: AVAssetReader
     do {
       reader = try AVAssetReader(asset: asset)
     } catch {
-      finish(gen: gen, status: "error")
+      finish(gen: gen, status: "error", reason: error.localizedDescription)
       return
     }
     // 从当前播放位置开始抽音频，避免从头识别导致字幕与画面错位。
@@ -135,24 +154,25 @@ final class SpeechSubtitle: NSObject {
     )
     output.alwaysCopiesSampleData = false
     guard reader.canAdd(output) else {
-      finish(gen: gen, status: "error")
+      finish(gen: gen, status: "error", reason: "cannot add reader output")
       return
     }
     reader.add(output)
     guard reader.startReading() else {
-      finish(gen: gen, status: "error")
+      finish(gen: gen, status: "error", reason: "reader start failed (stream may be HLS)")
       return
     }
-
-    let request = SFSpeechAudioBufferRecognitionRequest()
-    request.shouldReportPartialResults = true
-    request.requiresOnDeviceRecognition = true  // 端上识别，不耗流量
-    request.taskHint = .dictation
 
     guard let recognizer, recognizer.isAvailable else {
-      finish(gen: gen, status: "unsupported")
+      finish(gen: gen, status: "unsupported", reason: "recognizer unavailable")
       return
     }
+    let request = SFSpeechAudioBufferRecognitionRequest()
+    request.shouldReportPartialResults = true
+    // 端上优先，端上模型不可用时回退在线识别，保证功能可用。
+    request.requiresOnDeviceRecognition = self.preferOnDevice
+    request.taskHint = .dictation
+
     let task = recognizer.recognitionTask(with: request) { [weak self] result, error in
       guard let self, self.generation == gen, self.running else { return }
       if let result {
@@ -167,8 +187,8 @@ final class SpeechSubtitle: NSObject {
           self.request = nil
         }
       }
-      if error != nil {
-        self.finish(gen: gen, status: "error")
+      if let error {
+        self.finish(gen: gen, status: "error", reason: error.localizedDescription)
       }
     }
 
@@ -222,7 +242,7 @@ final class SpeechSubtitle: NSObject {
     lastText = ""
   }
 
-  private func finish(gen: Int, status: String) {
+  private func finish(gen: Int, status: String, reason: String? = nil) {
     guard generation == gen else { return }
     running = false
     task?.cancel()
@@ -231,7 +251,7 @@ final class SpeechSubtitle: NSObject {
     reader?.cancelReading()
     reader = nil
     readerOutput = nil
-    emit(status: status, gen: gen)
+    emit(status: status, reason: reason, gen: gen)
   }
 
   // MARK: - 回传 Dart
@@ -252,10 +272,12 @@ final class SpeechSubtitle: NSObject {
     }
   }
 
-  private func emit(status: String, gen: Int? = nil) {
+  private func emit(status: String, reason: String? = nil, gen: Int? = nil) {
     if let gen, generation != gen { return }
     DispatchQueue.main.async { [weak self] in
-      self?.channel.invokeMethod("status", arguments: ["status": status])
+      var args: [String: Any] = ["status": status]
+      if let reason { args["reason"] = reason }
+      self?.channel.invokeMethod("status", arguments: args)
     }
   }
 }

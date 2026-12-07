@@ -264,7 +264,8 @@ class SearchTabState extends State<SearchTab> {
       _aggregateQuery = query;
       _suggestions = const [];
     });
-    final adult = widget.store.aggregateAdult;
+    // 片源锁开启时强制普通站源，避免此前保存的 18+ 偏好继续生效。
+    final adult = widget.store.aggregateAdult && !widget.store.adultLocked;
     for (final site in widget.store.sources) {
       // 聚合 18+ 开关：关只搜普通站源，开只搜 18+ 站源。
       if (site.adult != adult) continue;
@@ -399,7 +400,8 @@ class SearchTabState extends State<SearchTab> {
                     children: [
                       Text(
                         enabled
-                            ? (widget.store.aggregateAdult
+                            ? (widget.store.aggregateAdult &&
+                                  !widget.store.adultLocked
                                   ? '聚合搜索 · 仅 18+'
                                   : '聚合搜索 · 普通资源')
                             : '聚合搜索',

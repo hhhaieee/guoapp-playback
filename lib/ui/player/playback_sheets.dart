@@ -266,7 +266,7 @@ class PlaybackSettingsList extends StatelessWidget {
               contentPadding: EdgeInsets.zero,
               title: Text(tr('AI 实时识别字幕')),
               subtitle: Text(
-                tr('本机识别语音显示字幕，不联网；首次开启需授权'),
+                tr('识别语音显示字幕，优先本机；首次开启需授权'),
                 style: TextStyle(fontSize: 12, color: label.color),
               ),
               value: session.preferences.speechSubtitle,
