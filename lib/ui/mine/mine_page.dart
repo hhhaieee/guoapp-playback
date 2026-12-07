@@ -72,7 +72,7 @@ class MinePage extends StatelessWidget {
     ),
   );
 
-  void _openGroup(BuildContext context, SettingsGroup group) =>
+  Future<void> _openGroup(BuildContext context, SettingsGroup group) =>
       openSettingsGroup(context, store, group);
 
   Widget _entries(BuildContext context) => Column(
@@ -348,7 +348,7 @@ class ProxyQuickToggle extends StatefulWidget {
   });
   final LocalStore store;
   final AppRepository repository;
-  final VoidCallback onOpen;
+  final Future<void> Function() onOpen;
 
   @override
   State<ProxyQuickToggle> createState() => _ProxyQuickToggleState();
@@ -395,14 +395,15 @@ class _ProxyQuickToggleState extends State<ProxyQuickToggle> {
           ScaffoldMessenger.of(
             context,
           ).showSnackBar(SnackBar(content: Text('请先在代理设置里填好代理地址')));
-          widget.onOpen();
+          await widget.onOpen();
         }
       } else {
         await widget.repository.saveResourceSettings(
           settings.copyWith(proxyMode: 'manual'),
         );
       }
-      if (mounted) setState(() => _on = value);
+      // 统一以底层真实配置为准刷新，避免开关与实际代理方式不一致。
+      if (mounted) await _load();
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -420,6 +421,10 @@ class _ProxyQuickToggleState extends State<ProxyQuickToggle> {
     title: SettingsGroup.proxy.label,
     subtitle: _on ? '已开启手动代理' : '自动',
     trailing: Switch(value: _on, onChanged: _admin ? _toggle : null),
-    onTap: widget.onOpen,
+    onTap: () async {
+      // 在代理设置页改了连接方式后返回，重新读取真实状态，避免开关不同步。
+      await widget.onOpen();
+      if (mounted) await _load();
+    },
   );
 }
