@@ -16,6 +16,7 @@ import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../resource_settings.dart';
 import '../../resource_settings_editor.dart';
+import '../../speech_subtitle.dart';
 import '../../window_on_top.dart';
 import '../app_scope.dart';
 import '../player/danmaku_settings.dart';
@@ -328,15 +329,24 @@ class SettingsSection extends StatelessWidget {
               onChanged: (value) =>
                   savePreferences(preferences.copyWith(removeAds: value)),
             ),
-            if (Platform.isIOS)
+            if (Platform.isIOS) ...[
               SwitchTile(
                 title: tr('AI 实时识别字幕'),
-                subtitle: tr('优先在本机识别视频语音并显示字幕，不支持时回退系统识别；默认关闭，首次开启需授权语音识别'),
+                subtitle: tr('播放时通过麦克风识别外放语音并显示字幕，支持中文/日语/英语；需开启扬声器并授权麦克风与语音识别'),
                 value: preferences.speechSubtitle,
                 onChanged: (value) => savePreferences(
                   preferences.copyWith(speechSubtitle: value),
                 ),
               ),
+              if (preferences.speechSubtitle)
+                ValueTile<String>(
+                  title: tr('识别语言'),
+                  subtitle: tr('切换后重新进入播放器生效'),
+                  options: SpeechSubtitle.languages,
+                  value: store.speechLanguage,
+                  onChanged: store.setSpeechLanguage,
+                ),
+            ],
           ],
         ),
       if ((Platform.isAndroid || Platform.isIOS) && !television)

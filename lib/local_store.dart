@@ -584,6 +584,12 @@ class LocalStore extends ChangeNotifier {
 
   /// 聚合搜索 18+ 开关：关=只搜普通站源，开=只搜 18+ 站源。
   bool get aggregateAdult => _flag('aggregateAdult', false);
+
+  /// AI 实时识别字幕的语言（BCP-47）。默认简体中文。
+  String get speechLanguage =>
+      _settings['speechLanguage'] as String? ?? 'zh-CN';
+  Future<void> setSpeechLanguage(String value) =>
+      _setting('speechLanguage', value);
   bool get exploreBanner => _flag('exploreBanner', true);
   bool get pureBlack => _flag('pureBlack', false);
   bool get blurCoversButton => _flag('blurCoversButton', true);

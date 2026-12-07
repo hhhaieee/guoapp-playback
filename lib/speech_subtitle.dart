@@ -20,6 +20,13 @@ class SpeechSubtitle extends ChangeNotifier {
   static final instance = SpeechSubtitle._();
   static const _channel = MethodChannel('duanju/speech');
 
+  /// 可选识别语言（BCP-47 → 显示名）。
+  static const languages = <String, String>{
+    'zh-CN': '中文',
+    'ja-JP': '日语',
+    'en-US': '英语',
+  };
+
   bool get _ios => defaultTargetPlatform == TargetPlatform.iOS;
 
   final ValueNotifier<String> text = ValueNotifier<String>('');
@@ -33,6 +40,7 @@ class SpeechSubtitle extends ChangeNotifier {
 
   /// 当前正在识别的媒体地址，用于避免重复 start。
   String? _url;
+  String _language = 'zh-CN';
 
   bool get supported => _ios && _supported;
   bool get enabled => _enabled;
@@ -106,12 +114,13 @@ class SpeechSubtitle extends ChangeNotifier {
     required bool enabled,
     required String url,
     int positionMs = 0,
+    String language = 'zh-CN',
   }) async {
     if (!_ios || !enabled || url.isEmpty) {
       await stop();
       return;
     }
-    if (_enabled && _url == url) return;
+    if (_enabled && _url == url && _language == language) return;
 
     // 先确认授权，未授权时弹系统授权框；用户拒绝就安静关闭。
     try {
@@ -133,6 +142,7 @@ class SpeechSubtitle extends ChangeNotifier {
 
     _enabled = true;
     _url = url;
+    _language = language;
     _setText('');
     _setNote('');
     notifyListeners();
@@ -140,6 +150,7 @@ class SpeechSubtitle extends ChangeNotifier {
       await _channel.invokeMethod('start', {
         'url': url,
         'positionMs': positionMs,
+        'language': language,
       });
     } on MissingPluginException {
       _setNote('字幕组件未就绪');

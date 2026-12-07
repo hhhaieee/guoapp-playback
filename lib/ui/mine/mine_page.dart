@@ -356,6 +356,7 @@ class ProxyQuickToggle extends StatefulWidget {
 
 class _ProxyQuickToggleState extends State<ProxyQuickToggle> {
   bool _on = false;
+  String _mode = 'auto';
   bool _busy = false;
 
   bool get _admin => widget.store.profile.admin && !widget.store.locked;
@@ -370,10 +371,10 @@ class _ProxyQuickToggleState extends State<ProxyQuickToggle> {
     try {
       final settings = await widget.repository.resourceSettings();
       if (!mounted) return;
-      setState(
-        () => _on =
-            settings.proxyMode == 'manual' && settings.proxyUrl.isNotEmpty,
-      );
+      setState(() {
+        _mode = settings.proxyMode;
+        _on = settings.proxyMode == 'manual' && settings.proxyUrl.isNotEmpty;
+      });
     } catch (_) {
       if (mounted) setState(() => _on = false);
     }
@@ -389,6 +390,7 @@ class _ProxyQuickToggleState extends State<ProxyQuickToggle> {
         await widget.repository.saveResourceSettings(
           settings.copyWith(proxyMode: 'auto'),
         );
+        if (mounted) setState(() => _mode = 'auto');
       } else if (settings.proxyUrl.isEmpty) {
         // 未填过手动代理地址：引导去代理设置页填写。
         if (mounted) {
@@ -401,6 +403,7 @@ class _ProxyQuickToggleState extends State<ProxyQuickToggle> {
         await widget.repository.saveResourceSettings(
           settings.copyWith(proxyMode: 'manual'),
         );
+        if (mounted) setState(() => _mode = 'manual');
       }
       // 统一以底层真实配置为准刷新，避免开关与实际代理方式不一致。
       if (mounted) await _load();
@@ -419,7 +422,13 @@ class _ProxyQuickToggleState extends State<ProxyQuickToggle> {
   Widget build(BuildContext context) => SettingsTile(
     icon: SettingsGroup.proxy.icon,
     title: SettingsGroup.proxy.label,
-    subtitle: _on ? '已开启手动代理' : '自动',
+    subtitle: _on
+        ? '已开启手动代理'
+        : switch (_mode) {
+            'direct' => '直连',
+            'manual' => '手动代理',
+            _ => '自动',
+          },
     trailing: Switch(value: _on, onChanged: _admin ? _toggle : null),
     onTap: () async {
       // 在代理设置页改了连接方式后返回，重新读取真实状态，避免开关不同步。

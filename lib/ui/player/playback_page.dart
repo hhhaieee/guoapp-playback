@@ -60,6 +60,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
     super.initState();
     unawaited(VolumeKeysHud.instance.setPlayerMode(true, hudEnabled: true));
     _session.addListener(_changed);
+    widget.store.addListener(_storeChanged);
     _padFullscreen.addListener(_padFullscreenChanged);
     _pip.addListener(_pipChanged);
     _pip.onAction = _action;
@@ -72,6 +73,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
   void dispose() {
     unawaited(VolumeKeysHud.instance.setPlayerMode(false, hudEnabled: true));
     _session.removeListener(_changed);
+    widget.store.removeListener(_storeChanged);
     _pip.removeListener(_pipChanged);
     if (_pip.onAction == _action) _pip.onAction = null;
     _pip.clear();
@@ -186,20 +188,24 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _syncSpeech();
   }
 
-  /// AI 实时字幕：仅 iOS + 非音频 + 偏好开启时启动端上识别。
-  /// Dart 单例按 URL 去重，切集（URL 变化）会自动重启并从头识别。
+  /// store 变化（如字幕开关/语言）时同步字幕状态；setEnabled 内部已去重。
+  void _storeChanged() {
+    if (!mounted) return;
+    _syncSpeech();
+  }
+
+  /// AI 实时字幕：仅 iOS + 非音频 + 偏好开启时启动识别。
+  /// 走麦克风听外放，不依赖媒体地址；Dart 单例按语言去重，切换语言会重启。
   void _syncSpeech() {
-    final session = _session;
     final enabled =
         Platform.isIOS &&
-        !session.audio &&
+        !_session.audio &&
         widget.store.playbackPreferences.speechSubtitle;
-    final url = enabled ? session.speechMediaUrl : '';
     unawaited(
       SpeechSubtitle.instance.setEnabled(
-        enabled: enabled && url.isNotEmpty,
-        url: url,
-        positionMs: url.isEmpty ? 0 : (session.currentPosition * 1000).round(),
+        enabled: enabled,
+        url: enabled ? 'microphone' : '',
+        language: widget.store.speechLanguage,
       ),
     );
   }

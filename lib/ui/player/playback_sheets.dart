@@ -7,6 +7,8 @@ import '../../app_language.dart';
 import '../../media_controls.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
+import '../../speech_subtitle.dart';
+import '../settings/settings_rows.dart';
 import '../theme/app_theme.dart';
 import 'cast_page.dart';
 import 'danmaku_settings.dart';
@@ -266,13 +268,20 @@ class PlaybackSettingsList extends StatelessWidget {
               contentPadding: EdgeInsets.zero,
               title: Text(tr('AI 实时识别字幕')),
               subtitle: Text(
-                tr('识别语音显示字幕，优先本机；首次开启需授权'),
+                tr('麦克风识别外放语音显示字幕（需开扬声器），支持中/日/英'),
                 style: TextStyle(fontSize: 12, color: label.color),
               ),
               value: session.preferences.speechSubtitle,
               onChanged: (value) =>
                   _change(() => session.setSpeechSubtitle(value)),
             ),
+            if (session.preferences.speechSubtitle)
+              ValueTile<String>(
+                title: tr('识别语言'),
+                options: SpeechSubtitle.languages,
+                value: session.store.speechLanguage,
+                onChanged: session.store.setSpeechLanguage,
+              ),
           ],
           if (MediaControls.supported) ...[
             if (!session.danmakuSupported && !Platform.isIOS)
