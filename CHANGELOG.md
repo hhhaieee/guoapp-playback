@@ -2,6 +2,10 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.0.125+237
+
+- 修复「选 Infuse 跳过去播不了、同一线路内置能播」：Infuse 的 URL Scheme 不支持传自定义请求头（真机 8.2.4 验证），需要 Referer/UA 的线路会 demux 失败。现将 Infuse 归为「不支持请求头」，这类线路点 Infuse 时按 T3 弹警告并推荐 Lumenic / SenPlayer / 内置播放器，不再静默跳黑屏。
+
 ## 2.0.124+236
 
 - 修复设置页「播放器」出现两个标题栏：改为直接用 openPage 打开选择器（它自带 AppBar），不再额外包一层。

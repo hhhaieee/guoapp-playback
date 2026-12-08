@@ -101,7 +101,7 @@ const kPlayers = <PlayerSpec>[
     name: 'Infuse',
     template: 'infuse://x-callback-url/play?url=',
     encoding: EncodingMode.auto,
-    supportsHeaders: true,
+    supportsHeaders: false,
   ),
   PlayerSpec(
     id: 'fileball',
