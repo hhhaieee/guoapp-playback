@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_language.dart';
@@ -10,6 +11,30 @@ import 'diary_service.dart';
 import 'local_store.dart';
 import 'models.dart';
 import 'playback_loader.dart';
+
+/// 外部播放期间，本 App 退到后台后 Go 流服务的 goroutine 会被 iOS 挂起，
+/// 外部播放器拿不到分片。用静音音频播放维持后台运行；回到前台时停止。
+class ExternalPlaybackKeepAlive {
+  ExternalPlaybackKeepAlive._();
+  static const MethodChannel _channel = MethodChannel('duanju/externalKeepAlive');
+  static bool _active = false;
+
+  static Future<void> start() async {
+    if (!Platform.isIOS || _active) return;
+    _active = true;
+    try {
+      await _channel.invokeMethod<void>('start');
+    } catch (_) {}
+  }
+
+  static Future<void> stop() async {
+    if (!Platform.isIOS || !_active) return;
+    _active = false;
+    try {
+      await _channel.invokeMethod<void>('stop');
+    } catch (_) {}
+  }
+}
 
 /// 播放器分发：把当前集的播放地址交给外部播放器。
 ///
@@ -412,7 +437,9 @@ Future<bool> handoffToExternalPlayer({
       encodingMode: encoding,
       customTemplate: store.customPlayerTemplate,
     );
-    if (plan != null) _releaseSession(repository, plan);
+    // 跳转成功后保留 Go 侧流会话：外部播放器要按这个地址逐片取流，
+    // 提前 release 会让 session 变 410/404，播放器直接报「打不开输入流」。
+    if (outcome == LaunchOutcome.ok) unawaited(ExternalPlaybackKeepAlive.start());
     _reportOutcome(context, alt, outcome);
     return outcome == LaunchOutcome.ok;
   }
@@ -423,14 +450,9 @@ Future<bool> handoffToExternalPlayer({
     encodingMode: encoding,
     customTemplate: store.customPlayerTemplate,
   );
-  if (plan != null) _releaseSession(repository, plan);
+  if (outcome == LaunchOutcome.ok) unawaited(ExternalPlaybackKeepAlive.start());
   _reportOutcome(context, spec, outcome);
   return outcome == LaunchOutcome.ok;
-}
-
-void _releaseSession(AppRepository repository, PlaybackPlan plan) {
-  if (plan.session.isEmpty) return;
-  unawaited(repository.release(plan.session));
 }
 
 void _reportOutcome(BuildContext context, PlayerSpec spec, LaunchOutcome outcome) {

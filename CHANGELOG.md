@@ -2,6 +2,11 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.0.126+238
+
+- 修复「外部播放器全部打不开、只有内置能播」：根因是跳转到外部 App 成功后立刻 release 掉了 Go 流会话，外部播放器按 127.0.0.1 地址逐片取流时会话已失效（410/404），报 「Failed to open input stream in demuxing stream」/「Immediate exit requested」。现跳转成功后保留会话，交由 idle 超时自然回收。
+- 新增外部播放期间的后台保活：起 playback 音频会话 + 循环静音占位 + beginBackgroundTask，防止切到外部播放器后本 App 被 iOS 挂起导致分片请求无响应；回到前台自动停止。
+
 ## 2.0.125+237
 
 - 修复「选 Infuse 跳过去播不了、同一线路内置能播」：Infuse 的 URL Scheme 不支持传自定义请求头（真机 8.2.4 验证），需要 Referer/UA 的线路会 demux 失败。现将 Infuse 归为「不支持请求头」，这类线路点 Infuse 时按 T3 弹警告并推荐 Lumenic / SenPlayer / 内置播放器，不再静默跳黑屏。

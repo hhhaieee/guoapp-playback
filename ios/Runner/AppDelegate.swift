@@ -28,6 +28,9 @@ private func notifyVolumeSessionWillActivate() {
   private var airplayChannel: FlutterMethodChannel?
   private var airplayPlayer: AVPlayer?
   private var airplayVC: AirplayPlayerViewController?
+  private var externalKeepAliveChannel: FlutterMethodChannel?
+  private var externalKeepAlivePlayer: AVAudioPlayer?
+  private var externalKeepAliveTask: UIBackgroundTaskIdentifier = .invalid
 
   private var keyWindow: UIWindow? {
     UIApplication.shared.connectedScenes
@@ -200,6 +203,77 @@ private func notifyVolumeSessionWillActivate() {
     airplayVC = nil
   }
 
+  // 外部播放器接管期间本 App 退后台，Go 流服务的 goroutine 会被 iOS 挂起，
+  // 外部播放器逐片取流时拿不到响应。用静音音频 + playback 会话维持后台运行。
+  private func startExternalKeepAlive() {
+    DispatchQueue.main.async {
+      let session = AVAudioSession.sharedInstance()
+      try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+      try? session.setActive(true)
+      if self.externalKeepAlivePlayer == nil {
+        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("duanju-external-keepalive.wav")
+        if !FileManager.default.fileExists(atPath: url.path) {
+          Self.writeSilentWav(to: url)
+        }
+        self.externalKeepAlivePlayer = try? AVAudioPlayer(contentsOf: url)
+        self.externalKeepAlivePlayer?.numberOfLoops = -1
+        self.externalKeepAlivePlayer?.volume = 0
+      }
+      self.externalKeepAlivePlayer?.prepareToPlay()
+      self.externalKeepAlivePlayer?.play()
+      if self.externalKeepAliveTask == .invalid {
+        self.externalKeepAliveTask = UIApplication.shared.beginBackgroundTask {
+          [weak self] in self?.endExternalKeepAliveTask()
+        }
+      }
+    }
+  }
+
+  private func stopExternalKeepAlive() {
+    DispatchQueue.main.async {
+      self.externalKeepAlivePlayer?.stop()
+      self.externalKeepAlivePlayer = nil
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      self.endExternalKeepAliveTask()
+    }
+  }
+
+  private func endExternalKeepAliveTask() {
+    guard externalKeepAliveTask != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(externalKeepAliveTask)
+    externalKeepAliveTask = .invalid
+  }
+
+  // 0.2 秒 8kHz 单声道 16bit PCM 静音 wav，仅用于保活，可重复覆盖写入。
+  private static func writeSilentWav(to url: URL) {
+    let sampleRate: Int32 = 8000
+    let frames = Int32(1600)
+    let dataBytes = frames * 2
+    var data = Data()
+    func appendLE<T: FixedWidthInteger>(_ value: T) {
+      var v = value
+      data.append(withUnsafeBytes(of: &v) { Data($0) })
+    }
+    func tag(_ s: String) {
+      data.append(s.data(using: .ascii)!)
+    }
+    tag("RIFF")
+    appendLE(UInt32(36 + dataBytes))
+    tag("WAVE")
+    tag("fmt ")
+    appendLE(UInt32(16))
+    appendLE(UInt16(1))
+    appendLE(UInt16(1))
+    appendLE(sampleRate)
+    appendLE(sampleRate * 2)
+    appendLE(UInt16(2))
+    appendLE(UInt16(16))
+    tag("data")
+    appendLE(UInt32(dataBytes))
+    data.append(Data(count: Int(dataBytes)))
+    try? data.write(to: url)
+  }
+
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "MediaControls") {
@@ -232,6 +306,23 @@ private func notifyVolumeSessionWillActivate() {
         }
       }
       airplayChannel = channel
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ExternalKeepAlive") {
+      let channel = FlutterMethodChannel(name: "duanju/externalKeepAlive", binaryMessenger: registrar.messenger())
+      channel.setMethodCallHandler { [weak self] call, result in
+        guard let self else { result(nil); return }
+        switch call.method {
+        case "start":
+          self.startExternalKeepAlive()
+          result(true)
+        case "stop":
+          self.stopExternalKeepAlive()
+          result(true)
+        default:
+          result(FlutterMethodNotImplemented)
+        }
+      }
+      externalKeepAliveChannel = channel
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "DeviceSettings") {
       let channel = FlutterMethodChannel(name: "duanju/device", binaryMessenger: registrar.messenger())

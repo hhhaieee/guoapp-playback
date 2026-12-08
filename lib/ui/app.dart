@@ -11,6 +11,7 @@ import '../app_device.dart';
 import '../app_language.dart';
 import '../background_downloads.dart';
 import '../core_bridge.dart';
+import '../external_player.dart';
 import '../local_store.dart';
 import '../theme_color.dart';
 import '../volume_keys_hud.dart';
@@ -105,6 +106,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _loadSystemColor();
       _webDavSync?.onResumed();
+      unawaited(ExternalPlaybackKeepAlive.stop());
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
       _webDavSync?.onPaused();
