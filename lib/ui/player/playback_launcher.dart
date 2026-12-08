@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../external_player.dart';
 import '../../follow_state.dart';
 import '../../local_store.dart';
 import '../../models.dart';
@@ -76,6 +77,19 @@ class _DirectPlayGateState extends State<_DirectPlayGate> {
       if (detail.episodes.isEmpty) throw StateError('暂无可播放的分集');
       final watch = store.watched(detail.drama.id);
       final index = resumeEpisodeIndex(detail.episodes, watch);
+      // 设了外部播放器时，直接播放也交给它，不启动内置 mpv。
+      if (await handoffToExternalPlayer(
+        context: context,
+        store: store,
+        repository: scope.repository,
+        detail: detail,
+        index: index,
+      )) {
+        _started = true;
+        if (mounted) Navigator.of(context).pop();
+        return;
+      }
+      if (!mounted) return;
       final position = _startAt(detail.episodes, index, watch);
       final handle = PlaybackHandle(
         repository: scope.repository,

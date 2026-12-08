@@ -1,9 +1,15 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_language.dart';
+import 'core_bridge.dart';
+import 'diary_service.dart';
+import 'local_store.dart';
+import 'models.dart';
+import 'playback_loader.dart';
 
 /// 播放器分发：把当前集的播放地址交给外部播放器。
 ///
@@ -295,3 +301,150 @@ String get t6Copied => tr('已复制播放链接');
 
 /// 是否 iOS（外部播放器分发目前主要针对 iOS；Android 走系统 Intent 另说）。
 bool get externalPlayerSupported => Platform.isIOS;
+
+/// 「点播放」时的外部分发拦截。返回 true 表示已交给外部 App，调用方不要再启动内置播放器；
+/// 返回 false 表示继续走内置播放（未命中/失败已回退）。
+///
+/// 命中条件：iOS + 默认播放器非 builtin。解析当前集地址后拼 URL 跳转。
+/// 任何失败（没装、地址无效、线路为空）都会 toast 并回退内置，绝不让用户看不了片。
+Future<bool> handoffToExternalPlayer({
+  required BuildContext context,
+  required LocalStore store,
+  required AppRepository repository,
+  required DramaDetail detail,
+  required int index,
+}) async {
+  if (!Platform.isIOS) return false;
+  final kind = store.defaultPlayerKind;
+  if (kind == 'builtin') return false;
+  final spec = specById(kind);
+  if (spec.builtin) return false;
+
+  final encoding = EncodingMode.fromRaw(store.playerEncodingMode);
+  DiaryService.add(
+    '[ExternalPlayer] 点播放拦截: 默认=${spec.id} 编码=${encoding.rawValue} '
+    'source=${detail.drama.source} 集=$index',
+  );
+
+  // 自定义未填 → 回退内置。
+  if (spec.id == 'custom' && store.customPlayerTemplate.trim().isEmpty) {
+    DiaryService.add('[ExternalPlayer] 自定义模板为空，回退内置');
+    _toast(context, t2CustomEmpty);
+    return false;
+  }
+
+  if (index < 0 || index >= detail.episodes.length) {
+    DiaryService.add('[ExternalPlayer] 集索引越界，回退内置');
+    return false;
+  }
+
+  // 独立解析当前集地址（不经 session，避免启动内置播放器）。
+  final loader = PlaybackLoader(repository);
+  PlaybackPlan? plan;
+  try {
+    plan = await loader.load(
+      detail.drama,
+      detail.episodes[index],
+      quality: store.playbackPreferences.quality,
+    );
+  } catch (e) {
+    DiaryService.add('[ExternalPlayer] 地址解析异常: $e');
+    plan = null;
+  }
+  if (plan == null || plan.decryptedOrRawUrl.trim().isEmpty) {
+    DiaryService.add('[ExternalPlayer] 无可用线路，回退内置');
+    if (context.mounted) _toast(context, t5NoLine);
+    return false;
+  }
+
+  final url = plan.decryptedOrRawUrl;
+  final headers = plan.headers;
+  final needsHeaders = headers.isNotEmpty;
+  DiaryService.add(
+    '[ExternalPlayer] 解析到地址: ${url.length > 160 ? url.substring(0, 160) : url} '
+    '需请求头=$needsHeaders headers=${headers.keys.join(",")}',
+  );
+
+  // 请求头不兼容 → 警告 + 替代，不静默跳黑屏。
+  if (needsHeaders && !spec.supportsHeaders) {
+    DiaryService.add('[ExternalPlayer] 请求头不兼容，弹 T3 警告');
+    if (!context.mounted) return false;
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('请求头不兼容')),
+        content: Text(t3NeedsHeaders(spec.name)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'lumenic'),
+            child: const Text('Lumenic'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'senplayer'),
+            child: const Text('SenPlayer'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'builtin'),
+            child: Text(tr('内置播放器')),
+          ),
+        ],
+      ),
+    );
+    if (choice == null || !context.mounted) return false;
+    if (choice == 'builtin') {
+      DiaryService.add('[ExternalPlayer] 用户选内置，回退');
+      return false;
+    }
+    // 用替代播放器跳转（它们 supportsHeaders=true）。
+    final alt = specById(choice);
+    final outcome = await launchExternal(
+      spec: alt,
+      lineUrl: url,
+      encodingMode: encoding,
+      customTemplate: store.customPlayerTemplate,
+    );
+    _releaseSession(repository, plan);
+    _reportOutcome(context, alt, outcome);
+    return outcome == LaunchOutcome.ok;
+  }
+
+  final outcome = await launchExternal(
+    spec: spec,
+    lineUrl: url,
+    encodingMode: encoding,
+    customTemplate: store.customPlayerTemplate,
+  );
+  _releaseSession(repository, plan);
+  _reportOutcome(context, spec, outcome);
+  return outcome == LaunchOutcome.ok;
+}
+
+void _releaseSession(AppRepository repository, PlaybackPlan plan) {
+  if (plan.session.isEmpty) return;
+  unawaited(repository.release(plan.session));
+}
+
+void _reportOutcome(BuildContext context, PlayerSpec spec, LaunchOutcome outcome) {
+  switch (outcome) {
+    case LaunchOutcome.ok:
+      DiaryService.add('[ExternalPlayer] 已交给 ${spec.name} 播放');
+      break;
+    case LaunchOutcome.notInstalled:
+      DiaryService.add('[ExternalPlayer] ${spec.name} 未安装/打不开，回退内置');
+      if (context.mounted) _toast(context, t1NotInstalled(spec.name));
+      break;
+    case LaunchOutcome.invalidUrl:
+      DiaryService.add('[ExternalPlayer] 拼出的地址无效，回退内置');
+      if (context.mounted) _toast(context, t4BuiltinCantPlay);
+      break;
+    case LaunchOutcome.emptyLine:
+      DiaryService.add('[ExternalPlayer] 线路为空，回退内置');
+      if (context.mounted) _toast(context, t5NoLine);
+      break;
+  }
+}
+
+void _toast(BuildContext context, String message) {
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+}

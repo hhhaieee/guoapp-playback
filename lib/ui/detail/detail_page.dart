@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../drama_details.dart';
+import '../../external_player.dart';
 import '../../local_profiles.dart';
 import '../../local_store.dart';
 import '../../models.dart';
@@ -374,6 +375,20 @@ class _DetailPageState extends State<DetailPage> {
       return false;
     }
     if (!mounted || !details.allowed) return false;
+    // 设了外部播放器时，点播放直接把地址交给它，不再启动内置 mpv。
+    if (await handoffToExternalPlayer(
+      context: context,
+      store: widget.store,
+      repository: AppScope.of(context).repository,
+      detail: _detail,
+      index: index,
+    )) {
+      // 已交给外部：释放预热的内置 handle，避免空转。
+      _handle?.dispose();
+      _handle = null;
+      return true;
+    }
+    if (!mounted) return false;
     final position = _startAt(index, resume: resume);
     final handle = _handle ?? _open(index, position: position);
     _handle = null;
