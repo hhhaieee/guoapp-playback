@@ -7,8 +7,6 @@ import '../../app_language.dart';
 import '../../media_controls.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
-import '../../subtitle_controller.dart';
-import '../settings/settings_rows.dart';
 import '../theme/app_theme.dart';
 import 'cast_page.dart';
 import 'danmaku_settings.dart';
@@ -261,89 +259,8 @@ class PlaybackSettingsList extends StatelessWidget {
               ],
             ),
           ],
-          if (Platform.isIOS && session.subtitleEnabled) ...[
-            if (!session.danmakuSupported && !MediaControls.supported)
-              const SizedBox(height: 8),
-            ValueListenableBuilder<Map<String, dynamic>>(
-              valueListenable: SubtitleController.instance.modelStatus,
-              builder: (context, modelStatus, _) =>
-                  ValueListenableBuilder<String>(
-                valueListenable: SubtitleController.instance.state,
-                builder: (context, status, _) =>
-                    ValueListenableBuilder<String>(
-                  valueListenable: SubtitleController.instance.progressText,
-                  builder: (context, progress, _) {
-                    final ready = SubtitleController.instance.modelReady;
-                    final working = status == 'working';
-                    final subtitle = !ready
-                        ? tr('识别模型未下载，请到「我的→播放→识别模型」下载')
-                        : working && progress.isNotEmpty
-                        ? progress
-                        : status == 'done'
-                        ? tr('已生成，字幕会自动显示在画面上')
-                        : status == 'failed'
-                        ? SubtitleController.instance.note.value
-                        : tr('本机识别音轨生成，一次生成后本地缓存；生成期间请保持屏幕亮着');
-                    return ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: working
-                          ? const SizedBox(
-                              width: 24,
-                              height: 24,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Icon(Icons.subtitles,
-                              color: ready ? label.color : Colors.orange),
-                      title: Text(tr('生成字幕')),
-                      subtitle: Text(
-                        subtitle,
-                        style: TextStyle(fontSize: 12, color: label.color),
-                      ),
-                      enabled: ready && !working,
-                      onTap: ready && !working
-                          ? () => _change(() => session.generateSubtitle())
-                          : null,
-                      trailing: working
-                          ? IconButton(
-                              icon: const Icon(Icons.close),
-                              tooltip: tr('取消生成'),
-                              onPressed: () =>
-                                  SubtitleController.instance.cancel(),
-                            )
-                          : null,
-                    );
-                  },
-                ),
-              ),
-            ),
-            ValueTile<String>(
-              title: tr('识别语种'),
-              options: SubtitleController.languages,
-              value: session.store.subtitleLanguage,
-              onChanged: (value) async {
-                await session.store.setSubtitleLanguage(value);
-                await SubtitleController.instance.reset();
-                await session.loadCachedSubtitle();
-              },
-            ),
-            if (SubtitleController.instance.state.value == 'done')
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.refresh, color: label.color),
-                title: Text(tr('重新生成字幕')),
-                subtitle: Text(
-                  tr('清除当前字幕并重新识别（已有缓存会直接加载）'),
-                  style: TextStyle(fontSize: 12, color: label.color),
-                ),
-                onTap: () => _change(() async {
-                  await SubtitleController.instance.reset();
-                  await session.generateSubtitle();
-                }),
-              ),
-          ],
           if (MediaControls.supported) ...[
-            if (!session.danmakuSupported && !Platform.isIOS)
-              const SizedBox(height: 8),
+            if (!session.danmakuSupported) const SizedBox(height: 8),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(tr('后台播放')),

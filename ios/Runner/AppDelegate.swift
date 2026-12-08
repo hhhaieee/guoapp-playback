@@ -28,8 +28,6 @@ private func notifyVolumeSessionWillActivate() {
   private var airplayChannel: FlutterMethodChannel?
   private var airplayPlayer: AVPlayer?
   private var airplayVC: AirplayPlayerViewController?
-  // AI 自动生成字幕：客户端提交音轨/片源到自建服务端，所有识别在服务端完成。
-  private var subtitleService: SubtitleService?
 
   private var keyWindow: UIWindow? {
     UIApplication.shared.connectedScenes
@@ -234,9 +232,6 @@ private func notifyVolumeSessionWillActivate() {
         }
       }
       airplayChannel = channel
-    }
-    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "SubtitleService") {
-      subtitleService = SubtitleService(messenger: registrar.messenger())
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "DeviceSettings") {
       let channel = FlutterMethodChannel(name: "duanju/device", binaryMessenger: registrar.messenger())
@@ -520,14 +515,11 @@ final class VolumeKeyWatcher: NSObject {
         let useCustomHud = active && hudEnabled
         self.playerActive = useCustomHud
         self.lastVolume = AVAudioSession.sharedInstance().outputVolume
-        // 进入播放器时的静默窗口必须覆盖「播放器音频初始化」引起的 outputVolume
-        // 跳变：视频播放器在首帧前后才激活/切换音频路由，往往晚于本方法调用，
-        // 且 volumeSessionWillActivate 通知只在首次 setActive 时广播，后续进视频
-        // 不会出现。旧的 0.3s 太短，跳变落在窗口外被误判成物理按键 → 图标闪一下。
-        // 延长到 1.8s 覆盖整个进入过程；退出播放器立即清零，恢复即时响应。
-        // 用户进视频后 1.8s 内按音量键的概率极低，不会误伤真实按键提示。
+        // 只留极短的 0.3s 切页残留吸收；真正的会话激活跳变由 volumeSessionWillActivate
+        // 通知开的静默窗口覆盖（从激活时刻算，而非进页面时刻）。不设过长静默，
+        // 否则进播放器后马上按音量键会被误吞。退出播放器恢复即时响应。
         self.quietUntil = useCustomHud
-          ? Date().addingTimeInterval(1.8)
+          ? Date().addingTimeInterval(0.3)
           : .distantPast
         self.setSystemHudSuppressed(useCustomHud)
         result(nil)

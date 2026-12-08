@@ -18,7 +18,6 @@ import 'models.dart';
 import 'playback_loader.dart';
 import 'playback_preferences.dart';
 import 'playback_preloader.dart';
-import 'subtitle_controller.dart';
 import 'playback_recovery.dart';
 
 final _mpvHardwareLog = RegExp(
@@ -402,13 +401,6 @@ class PlaybackSession extends ChangeNotifier {
   bool get danmakuSupported => SourceSite.byId(detail.drama.source).danmaku;
   bool get danmakuEnabled => _danmakuEnabled;
   bool get backgroundPlayback => _backgroundPlayback;
-
-  /// AI 实时字幕用：当前已打开剧集的可播放地址。本地文件也支持（AVAssetReader 可读）。
-  String get speechMediaUrl {
-    final plan = _plan;
-    if (plan == null || _openedIndex != _index) return '';
-    return _mediaUrl(player, plan);
-  }
 
   PlaybackPreferences get preferences => _preferences;
   DanmakuStyle get danmakuStyle => DanmakuStyle.of(store.playbackPreferences);
@@ -1901,101 +1893,6 @@ class PlaybackSession extends ChangeNotifier {
       ),
     );
     _notify();
-  }
-
-  /// 当前片源的 sourceId。
-  String get subtitleSourceId => detail.drama.source;
-
-  /// 字幕功能是否对该片源生效：只看 sourceId 白名单，没有全局开关。
-  /// 白名单为空 = 所有片源都不启用（短剧天然不会出现字幕功能）。
-  bool get subtitleEnabled => store.subtitleEnabledFor(subtitleSourceId);
-
-  /// 字幕生成的稳定标识：sourceId + 番号 + 集数（不含清晰度/镜像域名）。
-  /// 换镜像域名也命中同一份缓存。
-  String get subtitleVideoKey {
-    final drama = detail.drama;
-    return '${drama.source}|${drama.id}|$_index';
-  }
-
-  /// 片源内唯一 id：番号 + 集数（不含 sourceId，sourceId 单独传）。
-  /// 与 sourceId 拼接后等于 subtitleVideoKey，保证缓存 key 兼容。
-  String get subtitleVideoId {
-    final drama = detail.drama;
-    return '${drama.id}|$_index';
-  }
-
-  /// 当前集是否用本地文件播放。
-  bool get subtitleLocal => _plan?.local == true;
-
-  /// 重新取一次当前可用的播放地址与请求头。
-  /// 这类站源直链带签名、约 1 小时过期；点「生成字幕」时必须刷新，
-  /// 否则用户停久了再点会拿到已失效的 403 地址。只解析、不干扰当前播放。
-  Future<PlaybackPlan?> refreshSubtitlePlayUrl() async {
-    if (_closed || index < 0 || index >= detail.episodes.length) return null;
-    try {
-      return await _loader.load(
-        detail.drama,
-        detail.episodes[index],
-        quality: _quality,
-        online: _online,
-      );
-    } catch (_) {
-      return null;
-    }
-  }
-
-  /// 触发本地字幕生成：由播放面板调用。
-  /// 非白名单片源直接返回：不抽音轨、不读模型、不写缓存。
-  Future<void> generateSubtitle() async {
-    if (!subtitleEnabled) return;
-    final plan = _plan;
-    final isLocal = plan?.local == true;
-
-    String playUrl = '';
-    Map<String, String> headers = const {};
-    String? localPath;
-
-    if (isLocal) {
-      localPath = speechMediaUrl;
-    } else {
-      // 在线片源：先重新取一次地址（直链带签名会过期）。
-      final fresh = await refreshSubtitlePlayUrl();
-      final effective = fresh ?? plan;
-      if (effective == null) {
-        DiaryService.add('[Subtitle] 重新取播放地址失败');
-        await SubtitleController.instance.generate(GenerateRequest(
-          sourceId: subtitleSourceId,
-          videoId: subtitleVideoId,
-          playUrl: '',
-          headers: const {},
-          lang: store.subtitleLanguage,
-        ));
-        return;
-      }
-      playUrl = effective.decryptedOrRawUrl.isNotEmpty
-          ? effective.decryptedOrRawUrl
-          : effective.url;
-      headers = effective.headers;
-    }
-
-    await SubtitleController.instance.generate(GenerateRequest(
-      sourceId: subtitleSourceId,
-      videoId: subtitleVideoId,
-      playUrl: playUrl,
-      headers: headers,
-      lang: store.subtitleLanguage,
-      localPath: localPath,
-    ));
-  }
-
-  /// 进入播放器时尝试加载已缓存字幕（仅白名单片源）。
-  Future<bool> loadCachedSubtitle() async {
-    if (!subtitleEnabled) return false;
-    return SubtitleController.instance.loadCached(
-      sourceId: subtitleSourceId,
-      videoId: subtitleVideoId,
-      language: store.subtitleLanguage,
-    );
   }
 
   void setForeground(bool visible) {

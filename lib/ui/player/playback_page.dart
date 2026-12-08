@@ -7,11 +7,9 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../app_device.dart';
 import '../../app_language.dart';
-import '../../diary_service.dart';
 import '../../local_store.dart';
 import '../../picture_in_picture.dart';
 import '../../playback_session.dart';
-import '../../subtitle_controller.dart';
 import '../../volume_keys_hud.dart';
 import '../app_scope.dart';
 import 'audio_player_page.dart';
@@ -61,15 +59,10 @@ class _PlaybackPageState extends State<PlaybackPage> {
     super.initState();
     unawaited(VolumeKeysHud.instance.setPlayerMode(true, hudEnabled: true));
     _session.addListener(_changed);
-    widget.store.addListener(_storeChanged);
     _padFullscreen.addListener(_padFullscreenChanged);
     _pip.addListener(_pipChanged);
     _pip.onAction = _action;
     _bind();
-    if (Platform.isIOS) {
-      unawaited(SubtitleController.instance.loadStyle());
-      unawaited(SubtitleController.instance.refreshModelStatus());
-    }
     WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
   }
 
@@ -77,14 +70,12 @@ class _PlaybackPageState extends State<PlaybackPage> {
   void dispose() {
     unawaited(VolumeKeysHud.instance.setPlayerMode(false, hudEnabled: true));
     _session.removeListener(_changed);
-    widget.store.removeListener(_storeChanged);
     _pip.removeListener(_pipChanged);
     if (_pip.onAction == _action) _pip.onAction = null;
     _pip.clear();
     if (_pip.window) unawaited(_restore());
     unawaited(_playing?.cancel());
     unawaited(_pipPosition?.cancel());
-    unawaited(SubtitleController.instance.reset());
     _pageScope.dispose();
     if (_padFullscreen.value) _applyPadFullscreen(false);
     _padFullscreen.dispose();
@@ -96,7 +87,6 @@ class _PlaybackPageState extends State<PlaybackPage> {
   void _changed() {
     _bind();
     _sync();
-    _syncSubtitle();
     final wide = _measure();
     final audio = _session.audio;
     if (wide != _wideVideo || audio != _audio) {
@@ -190,38 +180,6 @@ class _PlaybackPageState extends State<PlaybackPage> {
       position: session.player.state.position,
     );
     _pip.resize(session.aspectRatio);
-  }
-
-  /// 换集时自动加载已缓存字幕（仅在用户开启自动加载时）。生成仍需手动点按钮。
-  String? _lastSubtitleKey;
-  String? _lastLoggedSource;
-
-  void _syncSubtitle() {
-    if (!Platform.isIOS || _session.audio) return;
-    // 打日志：宿主实际传来的 sourceId 原值 + 归一化值 + 白名单命中结果，
-    // 用于核对它与站源模块 manifest 里的 id 是否一致（每个片源只打一次）。
-    final rawSource = _session.subtitleSourceId;
-    if (rawSource.isNotEmpty && rawSource != _lastLoggedSource) {
-      _lastLoggedSource = rawSource;
-      final normalized = LocalStore.normalizeSourceId(rawSource);
-      DiaryService.add(
-        '[Subtitle] sourceId 探测: 原值="$rawSource" 归一化="$normalized" '
-        '命中白名单=${widget.store.subtitleEnabledFor(rawSource)} '
-        '白名单=${widget.store.subtitleSources.join(",")}',
-      );
-    }
-    if (!widget.store.autoLoadSubtitle) return;
-    // 只有命中 sourceId 白名单的片源才可能加载字幕；短剧等其它片源直接跳过。
-    if (!_session.subtitleEnabled) return;
-    final key = _session.subtitleVideoKey;
-    if (key.isEmpty || key == _lastSubtitleKey) return;
-    _lastSubtitleKey = key;
-    unawaited(_session.loadCachedSubtitle());
-  }
-
-  /// store 变化时无需再自动同步字幕：新方案由用户在播放器面板手动点「生成字幕」。
-  void _storeChanged() {
-    if (!mounted) return;
   }
 
   void _pipChanged() {

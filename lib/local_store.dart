@@ -584,47 +584,6 @@ class LocalStore extends ChangeNotifier {
 
   /// 聚合搜索 18+ 开关：关=只搜普通站源，开=只搜 18+ 站源。
   bool get aggregateAdult => _flag('aggregateAdult', false);
-
-  /// 本地字幕识别语种。默认跟随片源（ja），可手动指定 ja/zh/en/auto。
-  String get subtitleLanguage =>
-      _settings['subtitleLanguage'] as String? ?? 'ja';
-  Future<void> setSubtitleLanguage(String value) =>
-      _setting('subtitleLanguage', value);
-
-  /// 进入播放器时自动加载已缓存字幕（生成仍由用户手动点按钮）。
-  bool get autoLoadSubtitle => _flag('autoLoadSubtitle', true);
-  Future<void> setAutoLoadSubtitle(bool value) =>
-      _setting('autoLoadSubtitle', value);
-
-  /// 字幕功能生效的片源白名单（sourceId，逗号/换行分隔）。
-  /// 默认 missav,insav（站源模块 manifest 的 id 原文）；短剧源 duanju 不列。
-  /// 白名单可在此编辑，接新站源不用重新打包。
-  String get subtitleSourcesRaw =>
-      _settings['subtitleSources'] as String? ?? 'missav,insav';
-  Future<void> setSubtitleSourcesRaw(String value) =>
-      _setting('subtitleSources', value);
-
-  /// 解析后的白名单集合（已去空格、忽略空项）。
-  Set<String> get subtitleSources => subtitleSourcesRaw
-      .split(RegExp(r'[,，\n;；]'))
-      .map((e) => e.trim())
-      .where((e) => e.isNotEmpty)
-      .toSet();
-
-  /// sourceId 归一化：去大小写、去 module:/source: 前缀，容忍宿主传带前缀的值。
-  static String normalizeSourceId(String id) {
-    var v = id.trim().toLowerCase();
-    final colon = v.indexOf(':');
-    if (colon >= 0 && colon < v.length - 1) v = v.substring(colon + 1);
-    return v;
-  }
-
-  /// 指定片源是否允许字幕。白名单为空 = 一律不启用。
-  bool subtitleEnabledFor(String sourceId) {
-    if (sourceId.isEmpty) return false;
-    final normalized = normalizeSourceId(sourceId);
-    return subtitleSources.any((s) => normalizeSourceId(s) == normalized);
-  }
   bool get exploreBanner => _flag('exploreBanner', true);
   bool get pureBlack => _flag('pureBlack', false);
   bool get blurCoversButton => _flag('blurCoversButton', true);

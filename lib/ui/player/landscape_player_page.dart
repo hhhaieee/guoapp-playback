@@ -32,7 +32,6 @@ import 'player_status.dart';
 import 'fade_presence.dart';
 import 'player_surface.dart';
 import 'player_video.dart';
-import 'subtitle_overlay.dart';
 import 'swipe_controls.dart';
 import 'window_fullscreen.dart';
 import 'player_input.dart';
@@ -525,11 +524,6 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           fit: session.videoFit,
           style: session.danmakuStyle,
         ),
-        if (session.subtitleEnabled)
-          SubtitleOverlay(
-            positionProvider: () => session.currentPosition,
-            bottomInset: 72,
-          ),
         SwipeControls(
           session: session,
           enabled: full && !locked,
