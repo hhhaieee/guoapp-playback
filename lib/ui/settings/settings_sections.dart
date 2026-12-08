@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -202,9 +203,10 @@ class SettingsSection extends StatelessWidget {
               title: tr('默认播放器'),
               subtitle: tr('把播放地址交给其它 App 播放'),
               value: specById(store.defaultPlayerKind).name,
-              onTap: () => open(
-                tr('播放器'),
-                (_) => ExternalPlayerPage(store: store),
+              // 直接用 openPage 打开：ExternalPlayerPage 自带 AppBar，
+              // 不能再经 open() 包一层（否则出现两个「播放器」标题栏）。
+              onTap: () => unawaited(
+                openExternalPlayerPicker(context, store: store),
               ),
             ),
           ValueTile<double>(

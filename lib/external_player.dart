@@ -341,6 +341,7 @@ Future<bool> handoffToExternalPlayer({
   // 独立解析当前集地址（不经 session，避免启动内置播放器）。
   final loader = PlaybackLoader(repository);
   PlaybackPlan? plan;
+  String? recoveredUrl;
   try {
     plan = await loader.load(
       detail.drama,
@@ -348,18 +349,26 @@ Future<bool> handoffToExternalPlayer({
       quality: store.playbackPreferences.quality,
     );
   } catch (e) {
-    DiaryService.add('[ExternalPlayer] 地址解析异常: $e');
-    plan = null;
+    final text = e.toString();
+    DiaryService.add('[ExternalPlayer] 地址解析异常: $text');
+    // 解析失败（如片源服务器 connection reset）时，异常里往往带着原始 m3u8 地址。
+    // 抢救出来交给外部播放器：它用自己的网络栈/出口试播，至少真正调用了它，
+    // 而不是一失败就回退、让用户以为分发没生效。不保证播得出，但绝不黑屏静默。
+    final match = RegExp(r'"(https?://[^"]+)"').firstMatch(text);
+    if (match != null) {
+      recoveredUrl = match.group(1);
+      DiaryService.add('[ExternalPlayer] 从异常抢救到 URL，交给外部播放器试播');
+    }
   }
-  if (plan == null || plan.decryptedOrRawUrl.trim().isEmpty) {
+
+  final url = plan?.decryptedOrRawUrl ?? recoveredUrl ?? '';
+  final headers = plan?.headers ?? const <String, String>{};
+  final needsHeaders = headers.isNotEmpty;
+  if (url.trim().isEmpty) {
     DiaryService.add('[ExternalPlayer] 无可用线路，回退内置');
     if (context.mounted) _toast(context, t5NoLine);
     return false;
   }
-
-  final url = plan.decryptedOrRawUrl;
-  final headers = plan.headers;
-  final needsHeaders = headers.isNotEmpty;
   DiaryService.add(
     '[ExternalPlayer] 解析到地址: ${url.length > 160 ? url.substring(0, 160) : url} '
     '需请求头=$needsHeaders headers=${headers.keys.join(",")}',
@@ -403,7 +412,7 @@ Future<bool> handoffToExternalPlayer({
       encodingMode: encoding,
       customTemplate: store.customPlayerTemplate,
     );
-    _releaseSession(repository, plan);
+    if (plan != null) _releaseSession(repository, plan);
     _reportOutcome(context, alt, outcome);
     return outcome == LaunchOutcome.ok;
   }
@@ -414,7 +423,7 @@ Future<bool> handoffToExternalPlayer({
     encodingMode: encoding,
     customTemplate: store.customPlayerTemplate,
   );
-  _releaseSession(repository, plan);
+  if (plan != null) _releaseSession(repository, plan);
   _reportOutcome(context, spec, outcome);
   return outcome == LaunchOutcome.ok;
 }
