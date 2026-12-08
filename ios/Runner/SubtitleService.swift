@@ -365,21 +365,62 @@ final class SubtitleService: NSObject {
   }
 
   // MARK: - 音轨抽取
+  /// 音轨定位/导出结果：成功拿到本地音频文件，或携带可直接展示给用户的失败原因。
+  private enum AudioResolveResult {
+    case file(URL)
+    case failure(String)
+  }
+
   /// 最终定位到本地音频文件：
   /// - localPath 非空：本地 mp4/m4a，直接读。
   /// - 否则用 playUrl + headers 导出成本地 m4a（在线 m3u8 / 远程 mp4）。
+  ///
+  /// 注意：HLS(m3u8) 的 tracks 是异步加载的，不能同步读 `asset.tracks` 判空
+  /// （那样几乎必然为空，会误报"地址失效"）。这里改为 `loadValuesAsynchronously`
+  /// 等待 tracks 加载完成后再判断，并把每种失败原因分别回传，便于定位。
   private func resolveAudioFile(
     localPath: String, playUrl: String, headers: [String: String], videoId: String
-  ) -> URL? {
+  ) -> AudioResolveResult {
     if !localPath.isEmpty {
-      return FileManager.default.fileExists(atPath: localPath) ? URL(fileURLWithPath: localPath) : nil
+      if FileManager.default.fileExists(atPath: localPath) {
+        return .file(URL(fileURLWithPath: localPath))
+      }
+      return .failure("本地视频文件不存在，请重新下载本集")
     }
-    guard let url = URL(string: playUrl) else { return nil }
+    guard let url = URL(string: playUrl), !playUrl.isEmpty else {
+      return .failure("播放地址为空或无效，请重新打开这一集")
+    }
+
     // 在线片源：AVURLAsset 带请求头（私有 key），导出成本地 m4a。
     // 绝不直接对远程 URL 用 AVAssetReader（HLS 不可 seek，必失败）。
     let opts: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": headers]
     let asset = AVURLAsset(url: url, options: opts)
-    guard asset.tracks(withMediaType: .audio).first != nil else { return nil }
+
+    // 关键修复：等待 tracks 异步加载完成后再判断，不再同步读 asset.tracks。
+    let tracksSem = DispatchSemaphore(value: 0)
+    var tracksStatus: AVKeyValueStatus = .unknown
+    var tracksError: NSError?
+    asset.loadValuesAsynchronously(forKeys: ["tracks"]) {
+      tracksStatus = asset.statusOfValue(forKey: "tracks", error: &tracksError)
+      tracksSem.signal()
+    }
+    if tracksSem.wait(timeout: .now() + 30) == .timedOut {
+      return .failure("音轨信息加载超时（30 秒），请检查网络后重试")
+    }
+    guard tracksStatus == .loaded else {
+      let detail: String
+      switch tracksStatus {
+      case .failed: detail = tracksError?.localizedDescription ?? "未知错误"
+      case .cancelled: detail = "加载被取消"
+      default: detail = "状态异常(\(tracksStatus.rawValue))"
+      }
+      NSLog("[Subtitle] tracks 加载失败 status=\(tracksStatus.rawValue) detail=\(detail) url=\(playUrl)")
+      return .failure("片源地址不可读取（音轨信息加载失败）：\(detail)")
+    }
+    guard asset.tracks(withMediaType: .audio).first != nil else {
+      NSLog("[Subtitle] 片源无音频轨 url=\(playUrl)")
+      return .failure("这条片源没有可识别的音轨")
+    }
 
     let temp = FileManager.default.temporaryDirectory
     let out = temp.appendingPathComponent("subtitle-\(sha256(videoId)).m4a")
@@ -387,7 +428,7 @@ final class SubtitleService: NSObject {
       try? FileManager.default.removeItem(at: out)
     }
     guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
-      return nil
+      return .failure("设备不支持导出该片源的音轨")
     }
     exporter.outputFileType = .m4a
     exporter.outputURL = out
@@ -410,12 +451,20 @@ final class SubtitleService: NSObject {
         Thread.sleep(forTimeInterval: 0.2)
       }
     }
-    _ = sem.wait(timeout: .now() + 1800)
-    stopPoll.lock(); stop = true; stopPoll.unlock()
-    guard exporter.status == .completed, FileManager.default.fileExists(atPath: out.path) else {
-      return nil
+    if sem.wait(timeout: .now() + 1800) == .timedOut {
+      stopPoll.lock(); stop = true; stopPoll.unlock()
+      return .failure("音轨导出超时（30 分钟），片源地址可能已失效")
     }
-    return out
+    stopPoll.lock(); stop = true; stopPoll.unlock()
+    guard exporter.status == .completed else {
+      let detail = exporter.error?.localizedDescription ?? "状态 \(exporter.status.rawValue)"
+      NSLog("[Subtitle] 音轨导出失败 status=\(exporter.status.rawValue) detail=\(detail)")
+      return .failure("音轨导出失败：\(detail)")
+    }
+    guard FileManager.default.fileExists(atPath: out.path) else {
+      return .failure("音轨导出结果文件缺失，请重试")
+    }
+    return .file(out)
   }
 
   /// AVAssetReader → 16kHz / 单声道 / Float32 PCM。
@@ -529,10 +578,15 @@ final class SubtitleService: NSObject {
     }
 
     self.emit("extract", progress: 0.02, message: "正在准备音轨…")
-    guard let audioFile = resolveAudioFile(
+    let resolveResult = resolveAudioFile(
       localPath: localPath, playUrl: playUrl, headers: headers, videoId: videoId
-    ) else {
-      emit("error", progress: 0, message: "无法获取音轨：片源地址可能已失效，请重新打开这一集")
+    )
+    let audioFile: URL
+    switch resolveResult {
+    case .file(let url):
+      audioFile = url
+    case .failure(let reason):
+      emit("error", progress: 0, message: reason)
       return
     }
     if isCancelled { return }
