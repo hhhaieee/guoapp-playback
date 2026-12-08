@@ -2,6 +2,16 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.0.122+234
+
+- 新增「播放器分发」功能（iOS）：把当前集播放地址拼成各家播放器 URL Scheme，交给外部 App 播放。
+- 播放器清单按 INSAV 1.3.1 真值表写死 14 项（内置/Lumenic/lenna/SenPlayer/SenPlayer下载/Infuse/Fileball/VidHub/IINA/Alook/KMPlayer/nPlayer/Safari/自定义），顺序固定、含未安装项、选中打勾并持久化。
+- 地址按三档编码（自动/强制/不编码）：x-callback 型编码、nPlayer/Safari 前缀型不编码；支持 {url}/{raw}/{rawNoScheme} 占位符与自定义模板。
+- 安装检测用 launchUrl 的 completion 判断，不塞 LSApplicationQueriesSchemes；没装给明确提示。
+- 请求头不兼容时弹 T3 警告 + Lumenic/SenPlayer/内置播放器替代，不静默跳黑屏。
+- 入口：我的→播放→默认播放器，播放页设置里「播放器」；含网页打开/复制链接/内置播放器快捷动作。
+- 说明：Alook / KMPlayer / nPlayer 的 scheme 与各播放器外挂字幕传参按需求书标注为待真机实测，未凭空写死。
+
 ## 2.0.121+233
 
 - **彻底移除 AI 自动字幕功能**：删除本地 whisper.cpp 识别、音轨抽取、字幕缓存与显示层、片源白名单、模型下载/语种设置及相关原生/构建依赖（SubtitleService、whisper.xcframework、native/whisper、服务端残留），播放器与设置页不再出现任何字幕入口。

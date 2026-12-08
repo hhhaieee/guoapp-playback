@@ -4,12 +4,15 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
+import '../../external_player.dart';
 import '../../media_controls.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
+import '../shell/app_shell.dart';
 import '../theme/app_theme.dart';
 import 'cast_page.dart';
 import 'danmaku_settings.dart';
+import 'external_player_page.dart';
 
 (Color, ThemeData)? _darkPlayerTheme;
 
@@ -170,6 +173,27 @@ class PlaybackSettingsList extends StatelessWidget {
                 ),
             ],
           ),
+          if (Platform.isIOS && !session.audio) ...[
+            const SizedBox(height: 8),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.open_in_new_rounded),
+              title: Text(tr('播放器')),
+              subtitle: Text(
+                tr('当前：{0}', [specById(session.store.defaultPlayerKind).name]),
+                style: TextStyle(fontSize: 12, color: label.color),
+              ),
+              onTap: () {
+                Navigator.pop(context);
+                unawaited(openExternalPlayerPicker(
+                  context,
+                  store: session.store,
+                  session: session,
+                  onFailure: onFailure,
+                ));
+              },
+            ),
+          ],
           const SizedBox(height: 18),
           Text(tr('清晰度'), style: label),
           const SizedBox(height: 10),

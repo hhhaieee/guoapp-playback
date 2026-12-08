@@ -584,6 +584,21 @@ class LocalStore extends ChangeNotifier {
 
   /// 聚合搜索 18+ 开关：关=只搜普通站源，开=只搜 18+ 站源。
   bool get aggregateAdult => _flag('aggregateAdult', false);
+
+  /// 播放器分发：默认播放器 / 编码档位 / 自定义模板。
+  String get defaultPlayerKind =>
+      _settings['defaultPlayerKind'] as String? ?? 'builtin';
+  Future<void> setDefaultPlayerKind(String value) =>
+      _setting('defaultPlayerKind', value);
+  String get playerEncodingMode =>
+      _settings['playerEncodingMode'] as String? ?? 'auto';
+  Future<void> setPlayerEncodingMode(String value) =>
+      _setting('playerEncodingMode', value);
+  String get customPlayerTemplate =>
+      _settings['customPlayerTemplate'] as String? ?? 'myplayer://play?url={url}';
+  Future<void> setCustomPlayerTemplate(String value) =>
+      _setting('customPlayerTemplate', value);
+
   bool get exploreBanner => _flag('exploreBanner', true);
   bool get pureBlack => _flag('pureBlack', false);
   bool get blurCoversButton => _flag('blurCoversButton', true);

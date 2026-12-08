@@ -11,6 +11,7 @@ import 'core_bridge.dart';
 import 'danmaku_controller.dart';
 import 'danmaku_style.dart';
 import 'diary_service.dart';
+import 'external_player.dart';
 import 'follow_state.dart';
 import 'local_store.dart';
 import 'media_controls.dart';
@@ -1893,6 +1894,30 @@ class PlaybackSession extends ChangeNotifier {
       ),
     );
     _notify();
+  }
+
+  /// 取当前集的可播线路，供「播放器分发」使用。
+  /// 重新解析一次以拿到未过期地址与请求头；失败时回退到当前 plan。
+  Future<PlayLine> currentPlayLine() async {
+    PlaybackPlan? plan;
+    try {
+      plan = await _loader.load(
+        detail.drama,
+        detail.episodes[index],
+        quality: _quality,
+        online: _online,
+      );
+    } catch (_) {
+      plan = null;
+    }
+    final effective = plan ?? _plan;
+    final url = effective?.decryptedOrRawUrl ?? '';
+    final headers = effective?.headers ?? const <String, String>{};
+    return PlayLine(
+      url: url,
+      requiresHeaders: headers.isNotEmpty,
+      headers: headers,
+    );
   }
 
   void setForeground(bool visible) {

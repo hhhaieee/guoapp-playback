@@ -9,6 +9,7 @@ import '../../app_device.dart';
 import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../download_preferences.dart';
+import '../../external_player.dart';
 import '../../local_store.dart';
 import '../../media_controls.dart';
 import '../../mini_edge_snap.dart';
@@ -19,6 +20,7 @@ import '../../resource_settings_editor.dart';
 import '../../window_on_top.dart';
 import '../app_scope.dart';
 import '../player/danmaku_settings.dart';
+import '../player/external_player_page.dart';
 import '../update_prompt.dart';
 import '../users/users_view.dart';
 import '../widgets/focus_ring.dart';
@@ -195,6 +197,16 @@ class SettingsSection extends StatelessWidget {
     return [
       SettingsCard(
         children: [
+          if (Platform.isIOS && !television)
+            SettingsTile(
+              title: tr('默认播放器'),
+              subtitle: tr('把播放地址交给其它 App 播放'),
+              value: specById(store.defaultPlayerKind).name,
+              onTap: () => open(
+                tr('播放器'),
+                (_) => ExternalPlayerPage(store: store),
+              ),
+            ),
           ValueTile<double>(
             title: tr('默认倍速'),
             subtitle: tr('与播放器内设置同步'),
