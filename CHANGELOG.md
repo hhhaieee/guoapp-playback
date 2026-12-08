@@ -2,6 +2,12 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.0.127+239
+
+- 修复「设了 Infuse 却弹请求头警告、被强行改选别的播放器」：交出去的已是本机桥地址（127.0.0.1），请求头由 Go 桥代发，外部播放器无需自带 header，故桥地址一律不再触发 T3 请求头警告。真机日志显示 Lumenic 用同一桥地址可正常播放，证明桥/会话/保活链路正常。
+- 依 INSAV 真值表恢复 Infuse「能带请求头=是」的标记，让 Infuse 能被真正直连测试，不再被误判拦截。
+- 新增完整拼接 URL 日志（[ExternalPlayer] 交给X的完整URL），便于定位 SenPlayer/Infuse 打开后播不了的确切原因。
+
 ## 2.0.126+238
 
 - 修复「外部播放器全部打不开、只有内置能播」：根因是跳转到外部 App 成功后立刻 release 掉了 Go 流会话，外部播放器按 127.0.0.1 地址逐片取流时会话已失效（410/404），报 「Failed to open input stream in demuxing stream」/「Immediate exit requested」。现跳转成功后保留会话，交由 idle 超时自然回收。

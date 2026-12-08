@@ -126,7 +126,7 @@ const kPlayers = <PlayerSpec>[
     name: 'Infuse',
     template: 'infuse://x-callback-url/play?url=',
     encoding: EncodingMode.auto,
-    supportsHeaders: false,
+    supportsHeaders: true,
   ),
   PlayerSpec(
     id: 'fileball',
@@ -305,6 +305,7 @@ Future<LaunchOutcome> launchExternal({
   if (built == null || built.trim().isEmpty) return LaunchOutcome.invalidUrl;
   final uri = Uri.tryParse(built);
   if (uri == null || uri.scheme.isEmpty) return LaunchOutcome.invalidUrl;
+  DiaryService.add('[ExternalPlayer] 交给${spec.name}的完整URL: $built');
   final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
   return ok ? LaunchOutcome.ok : LaunchOutcome.notInstalled;
 }
@@ -388,7 +389,12 @@ Future<bool> handoffToExternalPlayer({
 
   final url = plan?.decryptedOrRawUrl ?? recoveredUrl ?? '';
   final headers = plan?.headers ?? const <String, String>{};
-  final needsHeaders = headers.isNotEmpty;
+  // 桥地址(127.0.0.1)的请求头由 Go 桥代发，外部播放器只需请求本机地址，
+  // 不需要也不应该自己带源站 header，所以这类地址不该触发 T3 请求头警告。
+  // 只有交出去的是裸源站地址时，才需要按播放器能力判断请求头兼容性。
+  final isBridgeUrl = url.startsWith('http://127.0.0.1:') ||
+      url.startsWith('https://127.0.0.1:');
+  final needsHeaders = !isBridgeUrl && headers.isNotEmpty;
   if (url.trim().isEmpty) {
     DiaryService.add('[ExternalPlayer] 无可用线路，回退内置');
     if (context.mounted) _toast(context, t5NoLine);
