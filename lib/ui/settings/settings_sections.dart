@@ -100,10 +100,6 @@ Map<TelevisionDecoder, String> get _androidDecoders => {
 };
 const _links = [
   [
-    ('GitHub · 重建版', 'https://github.com/hhhaieee/guoapp-playback'),
-    ('GitHub · 原作者', 'http://github.com/Xanerix/guoapp'),
-  ],
-  [
     ('Telegram · 交流群组', 'https://t.me/+YSqr4JMPdSg2YWJl'),
     ('Telegram · 更新频道', 'https://t.me/+Wzj_vGsELV04OTc9'),
   ],

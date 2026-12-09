@@ -40,7 +40,7 @@ class ExternalPlaybackKeepAlive {
 ///
 /// 清单顺序、scheme 模板来自 INSAV 1.3.1 包内真值表，写死在本地，不从网络拉。
 /// 安装检测不用 canOpenURL，直接 launch 靠返回值判断（false=没装）。
-/// 地址分三档编码：x-callback 型必须编码，nplayer-http:// 前缀型绝不能编码。
+/// 地址分三档编码：x-callback 型必须编码，前缀型（如 nplayer-http://）绝不能编码。
 
 /// 编码档位。
 enum EncodingMode {
@@ -108,20 +108,6 @@ const kPlayers = <PlayerSpec>[
     supportsHeaders: false,
   ),
   PlayerSpec(
-    id: 'senplayer',
-    name: 'SenPlayer',
-    template: 'SenPlayer://x-callback-url/play?url=',
-    encoding: EncodingMode.auto,
-    supportsHeaders: true,
-  ),
-  PlayerSpec(
-    id: 'senplayerDownload',
-    name: 'SenPlayer（下载）',
-    template: 'SenPlayer://x-callback-url/download?url=',
-    encoding: EncodingMode.auto,
-    supportsHeaders: true,
-  ),
-  PlayerSpec(
     id: 'infuse',
     name: 'Infuse',
     template: 'infuse://x-callback-url/play?url=',
@@ -159,26 +145,9 @@ const kPlayers = <PlayerSpec>[
     needsVerification: true,
   ),
   PlayerSpec(
-    id: 'kmplayer',
-    name: 'KMPlayer',
-    template: 'kmplayer://x-callback-url/play?url=',
-    encoding: EncodingMode.auto,
-    supportsHeaders: false,
-    needsVerification: true,
-  ),
-  PlayerSpec(
-    id: 'nplayer',
-    name: 'nPlayer',
-    // 前缀替换型：把 http 的 scheme 换成 nplayer-http，绝不能编码整条地址。
-    template: 'nplayer-http://{rawNoScheme}',
-    encoding: EncodingMode.raw,
-    supportsHeaders: false,
-    needsVerification: true,
-  ),
-  PlayerSpec(
     id: 'safari',
     name: 'Safari',
-    template: 'https://{rawNoScheme}',
+    template: '{link}',
     encoding: EncodingMode.raw,
     supportsHeaders: false,
   ),
@@ -272,6 +241,11 @@ String? buildExternalUrl({
     // 前缀替换型：强制编码档位下也要保留 scheme 剥离（否则播放器不认识）。
     return template.replaceAll('{rawNoScheme}', rawNoScheme);
   }
+  if (template.contains('{link}')) {
+    // 浏览器类：交出原始链接，保留原 scheme（桥地址是 http，不能改成 https），
+    // 且不受编码档位影响。
+    return template.replaceAll('{link}', raw);
+  }
 
   // 无占位符、末尾带 = / url= 的模板：按档位决定接编码还是原样。
   // auto：前缀替换型不编码，x-callback 型（?url=）编码。
@@ -318,7 +292,7 @@ Future<bool> launchInBrowser(String url) =>
 String t1NotInstalled(String name) => tr('{0}：没装这个 App，或设置不对', [name]);
 String get t2CustomEmpty => tr('还没填自定义播放器：我的 → 播放 → 默认播放器');
 String t3NeedsHeaders(String name) => tr(
-    '这条线路要带请求头，{0} 带不了，可能播不出来。\n可以换 Lumenic 或 SenPlayer，或用内置播放器。',
+    '这条线路要带请求头，{0} 带不了，可能播不出来。\n可以换 Lumenic 或 Infuse，或用内置播放器。',
     [name]);
 String get t4BuiltinCantPlay =>
     tr('内置播放器打不开这个格式。可以用外部播放器（Infuse / VLC 等）试试。');
@@ -422,8 +396,8 @@ Future<bool> handoffToExternalPlayer({
             child: const Text('Lumenic'),
           ),
           TextButton(
-            onPressed: () => Navigator.pop(context, 'senplayer'),
-            child: const Text('SenPlayer'),
+            onPressed: () => Navigator.pop(context, 'infuse'),
+            child: const Text('Infuse'),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, 'builtin'),

@@ -421,6 +421,11 @@ class LocalStore extends ChangeNotifier {
   };
 
   /// 成人（18+）片源锁是否开启（持久化）。
+  /// 致敬码是否验证通过（首次启动需输入致敬码才可使用，通过后永久解锁）。
+  bool get tributeUnlocked => _flag('tributeUnlocked', false);
+
+  Future<void> setTributeUnlocked() => _setting('tributeUnlocked', true);
+
   bool get adultLockEnabled => _flag('adultLockEnabled', false);
 
   /// 当前是否处于成人片源锁定态（开启且本会话尚未解锁）。

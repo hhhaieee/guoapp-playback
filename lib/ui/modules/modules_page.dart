@@ -82,6 +82,8 @@ class _ModulesPageState extends State<ModulesPage>
     traversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
   );
   final _groupFocus = [for (final _ in _tabLabels) FocusNode()];
+  final _searchController = TextEditingController();
+  var _query = '';
   var _detailFocused = false;
 
   LocalStore get _store => widget.store;
@@ -103,6 +105,7 @@ class _ModulesPageState extends State<ModulesPage>
   @override
   void dispose() {
     _tabs.dispose();
+    _searchController.dispose();
     _groupsScope.dispose();
     _detailScope.dispose();
     for (final node in _groupFocus) {
@@ -449,13 +452,18 @@ class _ModulesPageState extends State<ModulesPage>
   );
 
   Widget _installedTab() {
-    final modules = switch (_modules) {
+    var modules = switch (_modules) {
       final loaded? => _arranged(
         loaded,
         _moving ?? [for (final site in SourceSite.allValues) site.id],
       ),
       null => null,
     };
+    if (modules != null && _query.trim().isNotEmpty) {
+      modules = modules
+          .where((m) => _matches(m.id, m.name, m.description))
+          .toList();
+    }
     final enabled = _canInstall;
     final latest = <String, ModuleIndexEntry>{};
     for (final entry in _index?.entries ?? const <ModuleIndexEntry>[]) {
@@ -515,7 +523,9 @@ class _ModulesPageState extends State<ModulesPage>
     final warning = bundled ? '' : _index?.warning ?? '';
     final listed = [
       for (final entry in _index?.entries ?? const <ModuleIndexEntry>[])
-        if (entry.bundled == bundled) entry,
+        if (entry.bundled == bundled &&
+            _matches(entry.id, entry.name, entry.description))
+        entry,
     ];
     final entries =
         [
@@ -570,7 +580,10 @@ class _ModulesPageState extends State<ModulesPage>
         latest[entry.id] = entry;
       }
     }
-    final listed = latest.values.toList()..sort((a, b) => a.id.compareTo(b.id));
+    final listed = latest.values
+        .where((e) => _matches(e.id, e.name, e.description))
+        .toList()
+        ..sort((a, b) => a.id.compareTo(b.id));
     final entries = [
       for (final entry in listed)
         if (!installed.contains(entry.id)) entry,
@@ -683,6 +696,7 @@ class _ModulesPageState extends State<ModulesPage>
   Widget _body() => Column(
     children: [
       if (_busy) const LinearProgressIndicator(),
+      _searchField(),
       Expanded(
         child: TabBarView(
           controller: _tabs,
@@ -705,6 +719,38 @@ class _ModulesPageState extends State<ModulesPage>
   };
 
   void _select(int index) => _tabs.index = index;
+
+  bool _matches(String id, String name, [String description = '']) {
+    final query = _query.trim().toLowerCase();
+    if (query.isEmpty) return true;
+    return id.toLowerCase().contains(query) ||
+        name.toLowerCase().contains(query) ||
+        description.toLowerCase().contains(query);
+  }
+
+  Widget _searchField() => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+    child: TextField(
+      controller: _searchController,
+      onChanged: (value) => setState(() => _query = value),
+      textInputAction: TextInputAction.search,
+      decoration: InputDecoration(
+        hintText: tr('搜索已安装 / 在线仓库模块'),
+        prefixIcon: const Icon(Icons.search_rounded),
+        suffixIcon: _query.isEmpty
+            ? null
+            : IconButton(
+                icon: const Icon(Icons.clear_rounded),
+                onPressed: () {
+                  _searchController.clear();
+                  setState(() => _query = '');
+                },
+              ),
+        border: const OutlineInputBorder(),
+        isDense: true,
+      ),
+    ),
+  );
 
   FocusNode? _detailTarget({required bool resume}) {
     final last = _detailScope.focusedChild;
@@ -815,6 +861,7 @@ class _ModulesPageState extends State<ModulesPage>
         ),
       ),
       if (_busy) const LinearProgressIndicator(),
+      _searchField(),
       Expanded(
         child: KeyedSubtree(key: ValueKey(_tabs.index), child: _content()),
       ),

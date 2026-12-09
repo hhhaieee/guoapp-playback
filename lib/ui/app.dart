@@ -25,6 +25,7 @@ import 'terms_page.dart';
 import 'theme/app_theme.dart';
 import 'theme/motion.dart';
 import 'theme/system_color.dart';
+import 'tribute_gate.dart';
 import 'users/unlock_page.dart';
 import 'widgets/focus_ring.dart';
 
@@ -454,6 +455,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
           onRetry: widget.onRetry,
         ),
         LocalStore(acceptedTerms: < termsVersion) => TermsPage(store: store),
+        LocalStore(tributeUnlocked: false) => TributeGate(store: store),
         LocalStore(locked: true) => UnlockPage(store: store),
         _ => DeviceRegistrationGate(
           store: store,

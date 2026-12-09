@@ -67,8 +67,8 @@ class _ExternalPlayerPageState extends State<ExternalPlayerPage> {
             child: const Text('Lumenic'),
           ),
           TextButton(
-            onPressed: () => Navigator.pop(context, 'senplayer'),
-            child: const Text('SenPlayer'),
+            onPressed: () => Navigator.pop(context, 'infuse'),
+            child: const Text('Infuse'),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, 'builtin'),
