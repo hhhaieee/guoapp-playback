@@ -22,9 +22,16 @@ import 'television_player_page.dart';
 import 'window_fullscreen.dart';
 
 class PlaybackPage extends StatefulWidget {
-  const PlaybackPage({super.key, required this.store, required this.handle});
+  const PlaybackPage({
+    super.key,
+    required this.store,
+    required this.handle,
+    this.feedMode = false,
+  });
   final LocalStore store;
   final PlaybackHandle handle;
+  /// 推荐刷剧流内嵌：禁用竖屏播放器内部的切集滑动，让上滑手势换剧。
+  final bool feedMode;
 
   @override
   State<PlaybackPage> createState() => _PlaybackPageState();
@@ -338,6 +345,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
           handle: widget.handle,
           onShortcutFullscreen: () => _padFullscreen.value = true,
           onMiniWindow: mini,
+          feedMode: widget.feedMode,
         ),
         FormFactor.pad => _padPage(context, mini),
         FormFactor.window
@@ -375,6 +383,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
               )
             : null,
         onMiniWindow: mini,
+        feedMode: widget.feedMode,
       ),
       FormFactor.television => TelevisionPlayerPage(handle: widget.handle),
     };

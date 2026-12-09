@@ -58,7 +58,7 @@ class PictureInPicture extends ChangeNotifier {
   double? _windowRatio;
   Timer? _timer;
   Map<String, Object>? _sent;
-  ({Player player, bool playing, bool autoEnter, double duration, double position})? _iosSent;
+  ({Player player, bool playing, bool autoEnter, double duration, double position, bool suppress})? _iosSent;
   int _iosUpdate = 0;
   // 用户原始偏好（未经抑制），供抑制切换时按正确的值重发自动进入开关。
   bool _autoEnterPreference = false;
@@ -179,12 +179,13 @@ class PictureInPicture extends ChangeNotifier {
         autoEnter: effective,
         duration: sent.duration,
         position: sent.position,
+        suppress: value,
       );
       if (_iosSent == next) return;
       _iosSent = next;
       await _updateIOS(
         next.player, next.playing, next.autoEnter, next.duration,
-        next.position, ++_iosUpdate,
+        next.position, ++_iosUpdate, suppress: value,
       );
     } else if (_sent != null) {
       final next = <String, Object>{
@@ -227,12 +228,13 @@ class PictureInPicture extends ChangeNotifier {
         autoEnter: effectiveAutoEnter,
         duration: durationSeconds,
         position: positionSeconds,
+        suppress: _autoEnterSuppressed,
       );
       if (_iosSent == next) return;
       _iosSent = next;
       unawaited(_updateIOS(
         iosPlayer, playing, effectiveAutoEnter, durationSeconds, positionSeconds,
-        ++_iosUpdate,
+        ++_iosUpdate, suppress: _autoEnterSuppressed,
       ));
       return;
     }
@@ -258,8 +260,9 @@ class PictureInPicture extends ChangeNotifier {
     bool autoEnter,
     double duration,
     double position,
-    int revision,
-  ) async {
+    int revision, {
+    bool suppress = false,
+  }) async {
     try {
       final handle = await player.handle;
       if (_iosUpdate != revision) return;
@@ -269,6 +272,7 @@ class PictureInPicture extends ChangeNotifier {
         'autoEnter': autoEnter,
         'duration': duration,
         'position': position,
+        'suppress': suppress,
       });
     } catch (_) {}
   }

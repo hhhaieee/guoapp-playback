@@ -44,12 +44,15 @@ class PortraitPlayerPage extends StatefulWidget {
     this.onFullscreen,
     this.onShortcutFullscreen,
     this.onMiniWindow,
+    this.feedMode = false,
   });
   final LocalStore store;
   final PlaybackHandle handle;
   final VoidCallback? onFullscreen;
   final VoidCallback? onShortcutFullscreen;
   final VoidCallback? onMiniWindow;
+  /// 推荐刷剧流内嵌：禁用内部切集滑动，上滑手势交给外层换剧 PageView。
+  final bool feedMode;
 
   @override
   State<PortraitPlayerPage> createState() => _PortraitPlayerPageState();
@@ -486,7 +489,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                       child: PageView.builder(
                         controller: _pages,
                         scrollDirection: Axis.vertical,
-                        physics: _pinching || _session.locked
+                        physics: widget.feedMode || _pinching || _session.locked
                             ? const NeverScrollableScrollPhysics()
                             : const _PagePhysics(),
                         itemCount: _session.detail.episodes.length,

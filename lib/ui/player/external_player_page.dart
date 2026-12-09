@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../app_language.dart';
 import '../../external_player.dart';
 import '../../local_store.dart';
+import '../../picture_in_picture.dart';
 import '../../playback_session.dart';
 import '../shell/app_shell.dart';
 import '../widgets/form_text_field.dart';
@@ -34,6 +35,9 @@ class _ExternalPlayerPageState extends State<ExternalPlayerPage> {
   late String _selected;
   late EncodingMode _mode;
   late final TextEditingController _custom;
+  // 是否从本页成功跳出去。跳转出去后抑制要保持到 App 回前台（由 app.dart 恢复），
+  // 不能在本页 dispose 时提前恢复，否则进后台那一刻视频层回来又被自动画中画。
+  bool _launched = false;
 
   @override
   void initState() {
@@ -41,10 +45,22 @@ class _ExternalPlayerPageState extends State<ExternalPlayerPage> {
     _selected = widget.store.defaultPlayerKind;
     _mode = EncodingMode.fromRaw(widget.store.playerEncodingMode);
     _custom = TextEditingController(text: widget.store.customPlayerTemplate);
+    // 播放页入口：打开选择页时就抑制自动画中画。此时内联视频正在播放，
+    // 系统看到「正在渲染的视频层 + 后台音频」会在页面被覆盖/进后台时自动拉起
+    // 画中画；抑制会让原生摘掉画中画专用 layer，物理上杜绝（不影响正常画面）。
+    // 设置页入口（session==null）没有视频在播，无需抑制。
+    if (widget.session != null) {
+      unawaited(PictureInPicture.instance.setAutoEnterSuppressed(true));
+    }
   }
 
   @override
   void dispose() {
+    // 未跳转（用户只是浏览后返回/取消）→ 恢复自动画中画，避免抑制残留。
+    // 已跳转 → 保持抑制，等 App 回前台由 app.dart 统一恢复。
+    if (widget.session != null && !_launched) {
+      unawaited(PictureInPicture.instance.setAutoEnterSuppressed(false));
+    }
     _custom.dispose();
     super.dispose();
   }
@@ -152,6 +168,8 @@ class _ExternalPlayerPageState extends State<ExternalPlayerPage> {
         _toast(t5NoLine);
         break;
       case LaunchOutcome.ok:
+        // 跳出去了：抑制保持到 App 回前台（app.dart 恢复），本页 dispose 不恢复。
+        _launched = true;
         break;
     }
   }
@@ -167,7 +185,11 @@ class _ExternalPlayerPageState extends State<ExternalPlayerPage> {
         return;
       }
       final ok = await launchInBrowser(line.url);
-      if (!ok) _toast(tr('没有可用的浏览器'));
+      if (ok) {
+        _launched = true;
+      } else {
+        _toast(tr('没有可用的浏览器'));
+      }
     } catch (_) {
       _toast(t5NoLine);
     }

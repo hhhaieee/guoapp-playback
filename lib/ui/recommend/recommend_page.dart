@@ -8,13 +8,13 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../../source_catalog.dart';
 import '../app_scope.dart';
-import '../detail/detail_page.dart';
-import '../shell/app_shell.dart';
-import '../widgets/drama_grid.dart';
+import '../player/playback_handle.dart';
+import '../player/playback_page.dart';
 
-/// 「推荐」标签页：照搬 THLRedGuo 的推荐频道做法，走 core 的
-/// recommendations action（本项目里是按站源各自的 find_drama 推荐）。
-/// 顶部可切换支持推荐的站源；下拉/按钮刷新，滚动到底加载更多。
+/// 「推荐」标签页：抖音式全屏短剧刷剧流。
+/// 上滑换下一部剧、下滑回上一部；每部剧懒加载详情并进入完整播放器，
+/// 追剧/选集/全屏/弹幕/详情/设置等能力全部复用现有 [PlaybackPage]。
+/// 数据沿用 core 的 recommendations action（按站源各自的 find_drama 推荐）。
 class RecommendPage extends StatefulWidget {
   const RecommendPage({super.key, required this.store});
 
@@ -26,18 +26,17 @@ class RecommendPage extends StatefulWidget {
 
 class _RecommendPageState extends State<RecommendPage> {
   late final AppRepository _repo = AppScope.of(context).repository;
-  late final ScrollController _scroll = ScrollController()
-    ..addListener(_onScroll);
+  late final PageController _pages = PageController();
 
   List<SourceSite> _sources = const [];
   String _sourceId = '';
   List<Drama> _items = const [];
-  bool _hasMore = true;
   bool _loading = false;
   bool _more = false;
-  bool _failedMore = false;
+  bool _hasMore = true;
   String? _error;
   int _generation = 0;
+  int _current = 0;
 
   @override
   void initState() {
@@ -47,34 +46,14 @@ class _RecommendPageState extends State<RecommendPage> {
         if (site.available && site.recommends) site,
     ];
     if (_sources.isNotEmpty) _sourceId = _sources.first.id;
-    _repo.catalogUpdates.addListener(_metadataChanged);
     unawaited(_load());
   }
 
   @override
   void dispose() {
     _generation++;
-    _repo.catalogUpdates.removeListener(_metadataChanged);
-    _scroll.dispose();
+    _pages.dispose();
     super.dispose();
-  }
-
-  void _metadataChanged() {
-    final drama = _repo.catalogUpdates.latest;
-    if (!mounted || drama == null) return;
-    setState(() {
-      _items = [
-        for (final item in _items)
-          item.id == drama.id ? item.merge(drama) : item,
-      ];
-    });
-  }
-
-  void _onScroll() {
-    if (!_scroll.hasClients || _loading || _more || !_hasMore) return;
-    final position = _scroll.position;
-    final remaining = position.maxScrollExtent - position.pixels;
-    if (remaining < 400) unawaited(_load(more: true));
   }
 
   Future<void> _load({bool more = false, bool force = false}) async {
@@ -85,11 +64,7 @@ class _RecommendPageState extends State<RecommendPage> {
       _loading = !more;
       _more = more;
       _error = null;
-      _failedMore = more;
     });
-    // 不主动 cancelRecommendations()：它与首页推荐流共用同一个读 key
-    // (recommendations-<source>-find_drama)，取消会误伤首页的推荐加载。
-    // 本页用 _generation 自己防竞态即可。
     try {
       final page = await _repo.recommendations(
         _sourceId,
@@ -104,15 +79,15 @@ class _RecommendPageState extends State<RecommendPage> {
         _error = page.warning.isEmpty ? null : page.warning;
         _loading = _more = false;
       });
+      // 到底部且还有更多 → 继续拉，凑够一屏可刷的剧。
+      if (_items.length <= 2 && _hasMore && !more) {
+        unawaited(_load(more: true));
+      }
     } catch (error) {
       if (!mounted || generation != _generation) return;
       setState(() {
         _loading = _more = false;
-        if (more) {
-          _failedMore = true;
-        } else {
-          _error = error.toString();
-        }
+        _error = error.toString();
       });
     }
   }
@@ -124,153 +99,289 @@ class _RecommendPageState extends State<RecommendPage> {
       _items = const [];
       _hasMore = true;
       _error = null;
+      _current = 0;
     });
-    if (_scroll.hasClients) _scroll.jumpTo(0);
     unawaited(_load());
   }
 
-  void _open(Drama drama) => openPage<void>(
-    context,
-    (_) => DetailPage(store: widget.store, drama: drama),
-  );
+  void _step(int delta) {
+    if (_items.isEmpty) return;
+    final target = (_current + delta).clamp(0, _items.length - 1);
+    _pages.animateToPage(
+      target,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOut,
+    );
+  }
+
+  void _onPageChanged(int index) {
+    if (index == _current) return;
+    setState(() => _current = index);
+    // 刷到最后几部且还有更多 → 自动加载下一批。
+    if (index >= _items.length - 3 && _hasMore && !_more && !_loading) {
+      unawaited(_load(more: true));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final source = _sources.isEmpty
+        ? null
+        : _sources.firstWhere(
+            (s) => s.id == _sourceId,
+            orElse: () => _sources.first,
+          );
     return Scaffold(
-      appBar: AppBar(
-        title: Text(tr('推荐')),
-        actions: [
-          IconButton(
-            tooltip: tr('刷新推荐'),
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: _loading ? null : () => unawaited(_load(force: true)),
+      backgroundColor: Colors.black,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (_items.isEmpty)
+            _emptyState()
+          else
+            PageView.builder(
+              controller: _pages,
+              scrollDirection: Axis.vertical,
+              itemCount: _items.length,
+              onPageChanged: _onPageChanged,
+              itemBuilder: (context, index) => _FeedCell(
+                key: ValueKey(_items[index].id),
+                store: widget.store,
+                drama: _items[index],
+                active: index == _current,
+              ),
+            ),
+          // 顶部「推荐 · 官方免费短剧 · 上滑换剧」条。
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: _topBar(source),
           ),
         ],
       ),
-      body: _sources.isEmpty
-          ? Center(child: Text(tr('当前没有支持推荐的站源')))
-          : RefreshIndicator(
-              onRefresh: () => _load(force: true),
-              child: CustomScrollView(
-                controller: _scroll,
-                slivers: [
-                  SliverToBoxAdapter(
-                    child: _SourceChips(
-                      sources: _sources,
-                      selected: _sourceId,
-                      onSelect: _selectSource,
-                    ),
-                  ),
-                  if (_error != null)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          children: [
-                            Text(
-                              _error!,
-                              style: TextStyle(
-                                color: Theme.of(context).colorScheme.error,
-                              ),
-                              textAlign: TextAlign.center,
-                            ),
-                            const SizedBox(height: 8),
-                            OutlinedButton(
-                              onPressed: () => unawaited(_load(force: true)),
-                              child: Text(tr('重试')),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  if (_loading && _items.isEmpty)
-                    const SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: Center(child: CircularProgressIndicator()),
-                    )
-                  else
-                    DramaSliverGrid(
-                      width: MediaQuery.sizeOf(context).width,
-                      items: _items,
-                      onOpen: _open,
-                    ),
-                  if (_more)
-                    const SliverToBoxAdapter(
-                      child: Padding(
-                        padding: EdgeInsets.all(20),
-                        child: Center(child: CircularProgressIndicator()),
-                      ),
-                    )
-                  else if (_failedMore && _items.isNotEmpty)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Center(
-                          child: OutlinedButton(
-                            onPressed: () => unawaited(_load(more: true)),
-                            child: Text(tr('加载更多失败，点击重试')),
-                          ),
-                        ),
-                      ),
-                    )
-                  else if (!_hasMore && _items.isNotEmpty)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.all(20),
-                        child: Center(
-                          child: Text(
-                            tr('没有更多了'),
-                            style: TextStyle(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
+    );
+  }
+
+  Widget _emptyState() {
+    if (_loading) {
+      return const ColoredBox(
+        color: Colors.black,
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    return ColoredBox(
+      color: Colors.black,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _error ?? tr('当前没有支持推荐的站源'),
+                style: const TextStyle(color: Colors.white70, fontSize: 15),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () => unawaited(_load(force: true)),
+                icon: const Icon(Icons.refresh_rounded),
+                label: Text(tr('刷新推荐')),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _topBar(SourceSite? source) {
+    final padding = MediaQuery.paddingOf(context);
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xB3000000), Color(0x00000000)],
+        ),
+      ),
+      padding: EdgeInsets.fromLTRB(16, padding.top + 8, 12, 14),
+      child: Row(
+        children: [
+          Text(
+            tr('推荐'),
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              tr('官方免费短剧 · 上滑换剧'),
+              style: const TextStyle(
+                color: Colors.white70,
+                fontSize: 12,
+              ),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          IconButton(
+            tooltip: tr('刷新推荐'),
+            icon: const Icon(Icons.refresh_rounded, color: Colors.white),
+            onPressed: _loading ? null : () => unawaited(_load(force: true)),
+          ),
+          IconButton(
+            tooltip: tr('上一部'),
+            icon: const Icon(Icons.keyboard_arrow_up_rounded, color: Colors.white),
+            onPressed: () => _step(-1),
+          ),
+          IconButton(
+            tooltip: tr('下一部'),
+            icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white),
+            onPressed: () => _step(1),
+          ),
+          if (source != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: Text(
+                source.name,
+                style: const TextStyle(color: Colors.white60, fontSize: 11),
               ),
             ),
+        ],
+      ),
     );
   }
 }
 
-class _SourceChips extends StatelessWidget {
-  const _SourceChips({
-    required this.sources,
-    required this.selected,
-    required this.onSelect,
+/// 单部剧的刷剧页：仅当 [active] 时懒加载详情并创建播放器，
+/// 滑走后释放，保证任意时刻只有一个播放器实例。
+class _FeedCell extends StatefulWidget {
+  const _FeedCell({
+    super.key,
+    required this.store,
+    required this.drama,
+    required this.active,
   });
 
-  final List<SourceSite> sources;
-  final String selected;
-  final ValueChanged<String> onSelect;
+  final LocalStore store;
+  final Drama drama;
+  final bool active;
+
+  @override
+  State<_FeedCell> createState() => _FeedCellState();
+}
+
+class _FeedCellState extends State<_FeedCell> {
+  PlaybackHandle? _handle;
+  String? _error;
+  int _generation = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.active) _ensure();
+  }
+
+  @override
+  void didUpdateWidget(covariant _FeedCell old) {
+    super.didUpdateWidget(old);
+    if (widget.active && !old.active) {
+      _ensure();
+    } else if (!widget.active && old.active) {
+      _release();
+    }
+  }
+
+  Future<void> _ensure() async {
+    if (_handle != null || _generation > 0) return;
+    final generation = ++_generation;
+    final repo = AppScope.of(context).repository;
+    try {
+      final detail = await repo.detail(widget.drama);
+      if (!mounted || generation != _generation) return;
+      if (detail.episodes.isEmpty) throw StateError(tr('暂无可播放的分集'));
+      if (!widget.active) return;
+      final handle = PlaybackHandle(
+        repository: repo,
+        store: widget.store,
+        detail: detail,
+        index: 0,
+        autoplay: true,
+        preopen: false,
+      );
+      _handle = handle;
+      if (mounted) setState(() {});
+    } catch (error) {
+      if (!mounted || generation != _generation) return;
+      setState(() => _error = error.toString());
+    }
+  }
+
+  void _release() {
+    _generation++;
+    final handle = _handle;
+    _handle = null;
+    handle?.dispose();
+  }
+
+  @override
+  void dispose() {
+    _generation++;
+    final handle = _handle;
+    _handle = null;
+    handle?.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return SizedBox(
-      height: 52,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        itemCount: sources.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
-          final site = sources[index];
-          final active = site.id == selected;
-          return FilterChip(
-            label: Text(site.name),
-            selected: active,
-            onSelected: (_) => onSelect(site.id),
-            selectedColor: colors.primaryContainer,
-            labelStyle: TextStyle(
-              color: active ? colors.onPrimaryContainer : colors.onSurfaceVariant,
+    final handle = _handle;
+    if (handle != null) {
+      return PlaybackPage(
+        store: widget.store,
+        handle: handle,
+        feedMode: true,
+      );
+    }
+    return _placeholder();
+  }
+
+  Widget _placeholder() {
+    final drama = widget.drama;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (drama.cover.isNotEmpty)
+          Image.network(
+            drama.cover,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => const ColoredBox(color: Colors.black),
+          ),
+        const ColoredBox(color: Color(0x66000000)),
+        Center(
+          child: _error != null
+              ? Icon(Icons.error_outline, color: Colors.white54, size: 40)
+              : const CircularProgressIndicator(color: Colors.white),
+        ),
+        Positioned(
+          left: 16,
+          right: 16,
+          bottom: 32,
+          child: Text(
+            drama.title,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
             ),
-          );
-        },
-      ),
+            maxLines: 2,
+          ),
+        ),
+      ],
     );
   }
 }

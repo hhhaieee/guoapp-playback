@@ -36,6 +36,12 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
   // 让系统没有可自动拉起画中画的渲染源；不依赖 Dart 侧的生命周期时序。
   private var autoEnterAllowed = false
   private var appInBackground = false
+  // Dart 侧「外部播放会话」抑制：打开播放器选择页 / 跳外部播放器 / 用浏览器
+  // 打开期间置 true。仅关 canStartPictureInPictureAutomaticallyFromInline 挡不住
+  // 系统凭「正在渲染的视频层 + 后台音频」自动拉起画中画；这里在抑制期间物理
+  // 摘掉画中画专用 layer 并阻止重新挂载，系统没有可呈现的源就无法自动进入。
+  // 该 layer 只是画中画源，不影响 Flutter 正常播放画面；手动画中画按钮不受影响。
+  private var externalSessionSuppress = false
   // 「返回全屏」抑制的解除任务：视图重建完成后提前把自动进入开关恢复成 true，
   // 使 canStartPictureInPictureAutomaticallyFromInline 在用户下次离开前就位。
   private var suppressResetWork: DispatchWorkItem?
@@ -112,8 +118,11 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
   }
 
   func update(
-    handle: Int64?, playing: Bool, autoEnter: Bool, duration: Double, position: Double
+    handle: Int64?, playing: Bool, autoEnter: Bool, duration: Double, position: Double,
+    suppress: Bool = false
   ) {
+    // 记录外部播放会话抑制状态（打开播放器选择页 / 跳外部 / 用浏览器打开期间为 true）。
+    externalSessionSuppress = suppress
     if self.selectedHandle != handle {
       if self.selectedHandle == nil, handle != nil {
         let session = AVAudioSession.sharedInstance()
@@ -155,19 +164,31 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
     autoEnterAllowed = autoEnter && !autoEnterSuppressed
     // 用户点过「返回全屏」后抑制自动重进，掐断返回卡死的死循环；
     // 该抑制在用户下一次主动离开时由 appWillResignActive 解除。
-    controller.canStartPictureInPictureAutomaticallyFromInline = autoEnterAllowed
+    // 外部播放会话抑制期间强制关闭自动进入开关。
+    controller.canStartPictureInPictureAutomaticallyFromInline =
+      autoEnterAllowed && !externalSessionSuppress
     if self.playing != playing {
       self.playing = playing
       controller.invalidatePlaybackState()
     }
-    attachLayer()
+    // 外部播放会话期间物理摘掉画中画视频源：系统没有可呈现的 layer，
+    // 即使视频正在播放 + 后台音频，也无法自动拉起画中画（仅靠开关挡不住）。
+    // 会话结束（suppress=false）后恢复挂载，手动画中画按钮不受影响。
+    if externalSessionSuppress {
+      layer.removeFromSuperlayer()
+    } else {
+      attachLayer()
+    }
   }
 
   /// 后台播放 / 离开即暂停时，进后台后不再挂载视频源 layer，
   /// 防止 position 变化触发 update()/enqueue() 时又把 layer 挂回去而前功尽弃。
+  /// 外部播放会话抑制期间同样 withholding，防止播放中的帧经 enqueue 把 layer
+  /// 重新挂回而让自动画中画有机可乘。
   /// 手动点画中画按钮走 start()，那时 layer 已挂载（前台），不受此限。
   private var shouldWithholdLayer: Bool {
-    appInBackground && !autoEnterAllowed && !controller.isPictureInPictureActive
+    (externalSessionSuppress || (appInBackground && !autoEnterAllowed)) &&
+      !controller.isPictureInPictureActive
   }
 
   private func attachLayer() {

@@ -1,4 +1,8 @@
 const englishTexts = <String, String>{
+  '官方免费短剧 · 上滑换剧': 'Official free short dramas · Swipe up for next',
+  '上一部': 'Previous',
+  '下一部': 'Next',
+  '暂无可播放的分集': 'No playable episodes yet',
   '刷新推荐': 'Refresh recommendations',
   '当前没有支持推荐的站源': 'No source supports recommendations',
   '加载更多失败，点击重试': 'Failed to load more, tap to retry',
