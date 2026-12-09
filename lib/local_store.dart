@@ -21,7 +21,7 @@ const _settingsFile = 'settings.json';
 const _displayModes = {'auto', 'television', 'phone', 'pad', 'window'};
 const _themeModes = {'light', 'dark', 'system'};
 const _languages = {'system', 'zh', 'en'};
-const _startupTabs = {'explore', 'search', 'find', 'mine'};
+const _startupTabs = {'explore', 'recommend', 'search', 'find', 'mine'};
 Map<String, String> get coverBlurLaunchModes => {
   'off': tr('关闭'),
   'adult': tr('仅限制级'),
@@ -45,6 +45,7 @@ const _backupFlags = {
   'deleteAfterManualExport',
   'televisionKeyboard',
   'historyTab',
+  'showRecommendTab',
   'exploreBanner',
   'slidePages',
   'pureBlack',
@@ -584,6 +585,9 @@ class LocalStore extends ChangeNotifier {
 
   bool get historyTab => _flag('historyTab', true);
 
+  /// 是否在底部胶囊显示「推荐」入口（外观 → 显示推荐入口）。
+  bool get showRecommendTab => _flag('showRecommendTab', true);
+
   /// 聚合搜索：一次搜索所有可用站源并汇总结果。
   bool get aggregateSearch => _flag('aggregateSearch', false);
 
@@ -831,6 +835,8 @@ class LocalStore extends ChangeNotifier {
       _setting('televisionKeyboard', value);
   Future<void> setStartupTab(String value) => _setting('startupTab', value);
   Future<void> setHistoryTab(bool value) => _setting('historyTab', value);
+  Future<void> setShowRecommendTab(bool value) =>
+      _setting('showRecommendTab', value);
   Future<void> setAggregateSearch(bool value) =>
       _setting('aggregateSearch', value);
   Future<void> setAggregateAdult(bool value) =>

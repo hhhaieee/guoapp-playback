@@ -162,7 +162,10 @@ class PictureInPicture extends ChangeNotifier {
   /// 临时抑制/恢复「自动进入画中画」。抑制只关系统的自动进入开关，不影响
   /// 用户手动点画中画按钮，也不改变用户偏好本身；[value] 为 true 时，即便
   /// 用户偏好是自动画中画，传给原生的 autoEnter 也强制为 false。
-  void setAutoEnterSuppressed(bool value) {
+  /// 返回一个 Future：调用方可 await，确保原生开关在「跳外部 App 导致本 App
+  /// 进后台」之前已经更新——Swift 的 willResignActive 是即时判定，若晚于它
+  /// 才把 autoEnter 关掉，系统仍会拉起画中画。
+  Future<void> setAutoEnterSuppressed(bool value) async {
     if (_autoEnterSuppressed == value) return;
     _autoEnterSuppressed = value;
     // 立即用最近一次的状态重发，让原生开关即时生效，不必等下一次 _sync。
@@ -179,10 +182,10 @@ class PictureInPicture extends ChangeNotifier {
       );
       if (_iosSent == next) return;
       _iosSent = next;
-      unawaited(_updateIOS(
+      await _updateIOS(
         next.player, next.playing, next.autoEnter, next.duration,
         next.position, ++_iosUpdate,
-      ));
+      );
     } else if (_sent != null) {
       final next = <String, Object>{
         ..._sent!,
@@ -190,11 +193,9 @@ class PictureInPicture extends ChangeNotifier {
       };
       if (mapEquals(next, _sent)) return;
       _sent = next;
-      unawaited(
-        _channel
-            .invokeMethod<void>('updatePictureInPicture', next)
-            .catchError((Object _) {}),
-      );
+      await _channel
+          .invokeMethod<void>('updatePictureInPicture', next)
+          .catchError((Object _) {});
     }
   }
 

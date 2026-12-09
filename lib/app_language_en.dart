@@ -1,4 +1,12 @@
 const englishTexts = <String, String>{
+  '推荐': 'Recommend',
+  '刷新推荐': 'Refresh recommendations',
+  '当前没有支持推荐的站源': 'No source supports recommendations',
+  '重试': 'Retry',
+  '加载更多失败，点击重试': 'Failed to load more, tap to retry',
+  '没有更多了': 'No more',
+  '显示推荐入口': 'Show Recommend tab',
+  '在底部胶囊显示「推荐」标签，关闭后隐藏': 'Show the Recommend tab in the bottom bar; turn off to hide it',
   '无法初始化 ExoPlayer': 'Unable to initialize ExoPlayer',
   'ExoPlayer 初始化失败: {0}': 'ExoPlayer failed to initialize: {0}',
   '播放出错': 'Playback error',
@@ -1382,6 +1390,8 @@ const englishTexts = <String, String>{
   '已复制播放链接': 'Playback link copied',
   '选内置以外的：点「播放」就交给那个 App，没装会提示。\n要选能播 HLS（m3u8）的播放器。\n\n「自动」按各播放器的习惯来。\n某个播放器打不开时，试试强制编码或不编码。\n\n自定义播放器填播放器的 URL Scheme：\n{url} 换成编码后的地址，{raw} 换成原样地址。\n填好后在上面选「自定义」。':
       'For non-built-in players: tapping Play hands off to that app; a toast appears if it is not installed.\nChoose a player that supports HLS (m3u8).\n\nAuto follows each player convention.\nIf a player fails to open, try Force encode or No encoding.\n\nEnter the player URL Scheme for a custom player:\n{url} = encoded URL, {raw} = raw URL.\nThen select Custom above.',
+  '这里选的播放器只对本次播放生效。想长期使用，请到「我的 → 播放 → 默认播放器」里设置。': 'The player selected here applies only to this playback. To use it permanently, set it in Me → Playback → Default player.',
+  '请先选一个外部播放器': 'Please select an external player first',
   '快捷动作': 'Quick actions',
   '用外部播放器播放': 'Play with external player',
   '在网页中打开': 'Open in browser',

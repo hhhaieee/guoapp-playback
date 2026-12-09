@@ -13,6 +13,7 @@ import '../background_downloads.dart';
 import '../core_bridge.dart';
 import '../external_player.dart';
 import '../local_store.dart';
+import '../picture_in_picture.dart';
 import '../theme_color.dart';
 import '../volume_keys_hud.dart';
 import '../webdav_sync.dart';
@@ -108,6 +109,10 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       _loadSystemColor();
       _webDavSync?.onResumed();
       unawaited(ExternalPlaybackKeepAlive.stop());
+      // 跳外部播放器/浏览器前抑制了自动画中画（见 launchExternal /
+      // launchInBrowser）。回到前台说明外部播放会话结束，恢复用户偏好，
+      // 让下次上滑 Home / 锁屏的自动画中画照常工作。
+      unawaited(PictureInPicture.instance.setAutoEnterSuppressed(false));
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
       _webDavSync?.onPaused();

@@ -10,6 +10,7 @@ import 'core_bridge.dart';
 import 'diary_service.dart';
 import 'local_store.dart';
 import 'models.dart';
+import 'picture_in_picture.dart';
 import 'playback_loader.dart';
 
 /// 外部播放期间，本 App 退到后台后 Go 流服务的 goroutine 会被 iOS 挂起，
@@ -273,13 +274,28 @@ Future<LaunchOutcome> launchExternal({
   final uri = Uri.tryParse(built);
   if (uri == null || uri.scheme.isEmpty) return LaunchOutcome.invalidUrl;
   DiaryService.add('[ExternalPlayer] 交给${spec.name}的完整URL: $built');
+  // 跳外部播放器会让本 App 立刻进后台。iOS 的自动画中画
+  // (canStartPictureInPictureAutomaticallyFromInline) 会在内联视频退到后台时
+  // 把画面拉成小窗，用户从外部播放器回来还得手动关，多一步操作。
+  // 因此真正 launch 之前就抑制自动进入（此时还在前台，原生开关能及时更新），
+  // 直到 App 回到前台（app.dart 的 resumed）再恢复。手动画中画不受影响。
+  // 打开网页（launchInBrowser）同理，也走 launchExternal 之外的路径，单独处理。
+  await PictureInPicture.instance.setAutoEnterSuppressed(true);
   final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+  if (!ok) {
+    // 没跳出去（App 没装等）不该让抑制残留，立即恢复。
+    unawaited(PictureInPicture.instance.setAutoEnterSuppressed(false));
+  }
   return ok ? LaunchOutcome.ok : LaunchOutcome.notInstalled;
 }
 
-/// 无头打开网页（在网页中打开）。
-Future<bool> launchInBrowser(String url) =>
-    launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+/// 无头打开网页（在网页中打开）。同样会让本 App 进后台，抑制自动画中画。
+Future<bool> launchInBrowser(String url) async {
+  await PictureInPicture.instance.setAutoEnterSuppressed(true);
+  final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+  if (!ok) unawaited(PictureInPicture.instance.setAutoEnterSuppressed(false));
+  return ok;
+}
 
 /// 文案表（与需求书第 10 节一致，列表页与播放页共用）。
 String t1NotInstalled(String name) => tr('{0}：没装这个 App，或设置不对', [name]);

@@ -24,6 +24,7 @@ Map<String, String> get pageTransitionModes => {
 
 Map<String, String> get startupPages => {
   'explore': tr('首页'),
+  'recommend': tr('推荐'),
   'find': tr('找剧'),
   'mine': tr('我的'),
   'search': tr('搜索'),
@@ -231,6 +232,14 @@ class AppearanceSettings extends StatelessWidget {
                 ),
                 const Divider(indent: 16, endIndent: 16),
               ],
+              SwitchTile(
+                title: tr('显示推荐入口'),
+                subtitle: tr('在底部胶囊显示「推荐」标签，关闭后隐藏'),
+                value: store.showRecommendTab,
+                onChanged: (value) =>
+                    saveSetting(context, () => store.setShowRecommendTab(value)),
+              ),
+              const Divider(indent: 16, endIndent: 16),
               SwitchTile(
                 title: tr('在主页底栏显示历史'),
                 subtitle: tr('关闭后仍可在「我的」里打开观看记录'),

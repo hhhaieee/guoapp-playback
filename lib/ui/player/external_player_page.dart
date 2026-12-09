@@ -1,10 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../external_player.dart';
 import '../../local_store.dart';
-import '../../picture_in_picture.dart';
 import '../../playback_session.dart';
 import '../shell/app_shell.dart';
 import '../widgets/form_text_field.dart';
@@ -37,10 +38,6 @@ class _ExternalPlayerPageState extends State<ExternalPlayerPage> {
   @override
   void initState() {
     super.initState();
-    // 本页 push 出来会覆盖正在播放的画面。iOS 的自动画中画会把「内联视频被
-    // 新页面覆盖」判为用户离开视频而自动起画中画，用户返回后还得手动关，多
-    // 一步操作。这里临时抑制自动进入，dispose 时恢复；手动画中画不受影响。
-    PictureInPicture.instance.setAutoEnterSuppressed(true);
     _selected = widget.store.defaultPlayerKind;
     _mode = EncodingMode.fromRaw(widget.store.playerEncodingMode);
     _custom = TextEditingController(text: widget.store.customPlayerTemplate);
@@ -48,7 +45,6 @@ class _ExternalPlayerPageState extends State<ExternalPlayerPage> {
 
   @override
   void dispose() {
-    PictureInPicture.instance.setAutoEnterSuppressed(false);
     _custom.dispose();
     super.dispose();
   }
@@ -94,12 +90,16 @@ class _ExternalPlayerPageState extends State<ExternalPlayerPage> {
   /// 选定并用当前线路跳转。
   Future<void> _selectAndLaunch(String id) async {
     final spec = specById(id);
-    await widget.store.setDefaultPlayerKind(id);
+    final session = widget.session;
+    // 播放页入口（有 session）选的播放器仅本次临时生效，不写默认播放器；
+    // 要长期生效得去「我的 → 播放 → 默认播放器」设置页（无 session）里选。
+    if (session == null) {
+      await widget.store.setDefaultPlayerKind(id);
+    }
     if (mounted) setState(() => _selected = id);
 
-    final session = widget.session;
     if (session == null || spec.builtin) {
-      // 设置页入口 / 选内置：只持久化，不跳转。
+      // 设置页入口 / 选内置：设置页入口已持久化；不跳转。
       if (spec.builtin && session != null) Navigator.pop(context);
       return;
     }
@@ -354,7 +354,13 @@ class _ExternalPlayerPageState extends State<ExternalPlayerPage> {
                 OutlinedButton.icon(
                   icon: const Icon(Icons.open_in_new_rounded, size: 18),
                   label: Text(tr('用外部播放器播放')),
-                  onPressed: () => _selectAndLaunch(_selected),
+                  onPressed: () {
+                    if (specById(_selected).builtin) {
+                      _toast(tr('请先选一个外部播放器'));
+                      return;
+                    }
+                    unawaited(_selectAndLaunch(_selected));
+                  },
                 ),
                 OutlinedButton.icon(
                   icon: const Icon(Icons.public_rounded, size: 18),
@@ -375,6 +381,16 @@ class _ExternalPlayerPageState extends State<ExternalPlayerPage> {
                   },
                 ),
               ],
+            ),
+          ],
+          if (widget.session != null) ...[
+            const SizedBox(height: 12),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text(
+                tr('这里选的播放器只对本次播放生效。想长期使用，请到「我的 → 播放 → 默认播放器」里设置。'),
+                style: label.copyWith(color: colors.primary),
+              ),
             ),
           ],
           const SizedBox(height: 20),

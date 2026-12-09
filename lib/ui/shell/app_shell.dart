@@ -19,6 +19,7 @@ import '../find/find_page.dart';
 import '../follow/follow_page.dart';
 import '../history/history_page.dart';
 import '../mine/mine_page.dart';
+import '../recommend/recommend_page.dart';
 import '../search/search_tab.dart';
 import '../update_prompt.dart';
 import '../modules/module_install.dart';
@@ -30,6 +31,7 @@ import '../widgets/source_bar.dart';
 
 enum AppTab {
   explore('首页', Icons.home_outlined, Icons.home_rounded),
+  recommend('推荐', Icons.auto_awesome_outlined, Icons.auto_awesome_rounded),
   search('搜索', Icons.search_rounded, Icons.search_rounded),
   find('找剧', Icons.explore_outlined, Icons.explore_rounded),
   follow('追剧', Icons.bookmark_border_rounded, Icons.bookmark_rounded),
@@ -205,13 +207,22 @@ class AppShellState extends State<AppShell> {
   }
 
   List<AppTab> get _tabs {
+    // 「推荐」入口受外观开关控制（外观 → 显示推荐入口）。
+    final showRecommend = widget.store.showRecommendTab;
     if (AppScope.formFactorOf(context) == FormFactor.phone) {
-      // 手机端底部为「首页、找剧、我的」三项，「搜索」单独做成右侧圆形按钮。
-      return const [AppTab.explore, AppTab.find, AppTab.mine];
+      // 手机端底部胶囊：「首页、推荐、找剧、我的」；「推荐」在首页与找剧之间，
+      // 「搜索」单独做成右侧圆形按钮。
+      return [
+        AppTab.explore,
+        if (showRecommend) AppTab.recommend,
+        AppTab.find,
+        AppTab.mine,
+      ];
     }
     final television = AppScope.of(context).television;
     return [
       AppTab.explore,
+      if (showRecommend) AppTab.recommend,
       AppTab.follow,
       if (widget.store.historyTab && !television) AppTab.history,
       AppTab.mine,
@@ -333,6 +344,8 @@ class AppShellState extends State<AppShell> {
 
   Widget _root(AppTab tab) => switch (tab) {
     AppTab.explore => ExplorePage(key: _explore, store: widget.store),
+    AppTab.recommend => RecommendPage(store: widget.store),
+
     AppTab.search => SearchTab(
       key: _search,
       store: widget.store,
@@ -476,8 +489,10 @@ class AppShellState extends State<AppShell> {
                         final entry = switch (_tab) {
                           AppTab.follow || AppTab.find => _followEntry,
                           AppTab.mine => _mineEntry,
-                          AppTab.explore || AppTab.history || AppTab.search =>
-                            null,
+                          AppTab.explore ||
+                          AppTab.history ||
+                          AppTab.search ||
+                          AppTab.recommend => null,
                         };
                         if (event is KeyUpEvent ||
                             event.logicalKey != LogicalKeyboardKey.arrowDown ||
