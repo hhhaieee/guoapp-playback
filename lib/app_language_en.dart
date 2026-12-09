@@ -1,8 +1,6 @@
 const englishTexts = <String, String>{
-  '推荐': 'Recommend',
   '刷新推荐': 'Refresh recommendations',
   '当前没有支持推荐的站源': 'No source supports recommendations',
-  '重试': 'Retry',
   '加载更多失败，点击重试': 'Failed to load more, tap to retry',
   '没有更多了': 'No more',
   '显示推荐入口': 'Show Recommend tab',
