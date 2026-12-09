@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
+import '../../app_language.dart';
 import '../../biometric_auth.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
