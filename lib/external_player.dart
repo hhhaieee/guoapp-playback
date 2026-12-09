@@ -365,11 +365,13 @@ Future<bool> handoffToExternalPlayer({
   }
 
   // 独立解析当前集地址（不经 session，避免启动内置播放器）。
+  // 必须走 loadExternal：它不调 cancelPlayback，避免和详情页预热 handle
+  // 争用同一个 playbackSequence，导致双方解析都被 context canceled。
   final loader = PlaybackLoader(repository);
   PlaybackPlan? plan;
   String? recoveredUrl;
   try {
-    plan = await loader.load(
+    plan = await loader.loadExternal(
       detail.drama,
       detail.episodes[index],
       quality: store.playbackPreferences.quality,

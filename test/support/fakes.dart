@@ -322,6 +322,13 @@ class FakeRepository extends AppRepository {
   }) async => throw UnimplementedError();
 
   @override
+  Future<PlaybackPlan> resolveExternal(
+    Drama drama,
+    Episode episode, {
+    int quality = 0,
+  }) async => throw UnimplementedError();
+
+  @override
   Future<PlaybackPlan> fallback(PlaybackPlan current) async =>
       throw UnimplementedError();
 

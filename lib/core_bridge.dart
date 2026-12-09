@@ -303,6 +303,11 @@ abstract class AppRepository {
   String? knownCover(Drama drama) => null;
   Future<DramaDetail> detail(Drama drama);
   Future<PlaybackPlan> resolve(Drama drama, Episode episode, {int quality = 0});
+  Future<PlaybackPlan> resolveExternal(
+    Drama drama,
+    Episode episode, {
+    int quality = 0,
+  });
   Future<PlaybackPlan> fallback(PlaybackPlan current);
   Future<void> cancelPlayback();
   Future<void> release(String session);
@@ -1284,6 +1289,20 @@ class NativeRepository extends AppRepository {
       'index': episode.number,
       'quality': quality,
       'sequence': ++_playbackSequence,
+    }),
+  );
+  @override
+  Future<PlaybackPlan> resolveExternal(
+    Drama drama,
+    Episode episode, {
+    int quality = 0,
+  }) async => PlaybackPlan.fromJson(
+    await _call({
+      'action': 'resolveExternal',
+      'drama': drama.toJson(),
+      'chapter': episode.raw,
+      'index': episode.number,
+      'quality': quality,
     }),
   );
   @override
