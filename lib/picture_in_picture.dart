@@ -60,6 +60,13 @@ class PictureInPicture extends ChangeNotifier {
   Map<String, Object>? _sent;
   ({Player player, bool playing, bool autoEnter, double duration, double position})? _iosSent;
   int _iosUpdate = 0;
+  // 用户原始偏好（未经抑制），供抑制切换时按正确的值重发自动进入开关。
+  bool _autoEnterPreference = false;
+  // 临时抑制「自动进入画中画」。打开播放器选择页这类「只是选个设置、还要
+  // 回来继续看」的页面时置 true：iOS 会把内联视频被新页面覆盖也当成用户
+  // 离开视频，凭 canStartPictureInPictureAutomaticallyFromInline 自动起画中画，
+  // 用户返回后还得手动关，多一步。抑制期间只关自动进入，不影响手动画中画。
+  bool _autoEnterSuppressed = false;
   ({Rect bounds, bool maximized, bool fullScreen})? _macRestore;
 
   bool get available => switch (defaultTargetPlatform) {
@@ -152,6 +159,45 @@ class PictureInPicture extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 临时抑制/恢复「自动进入画中画」。抑制只关系统的自动进入开关，不影响
+  /// 用户手动点画中画按钮，也不改变用户偏好本身；[value] 为 true 时，即便
+  /// 用户偏好是自动画中画，传给原生的 autoEnter 也强制为 false。
+  void setAutoEnterSuppressed(bool value) {
+    if (_autoEnterSuppressed == value) return;
+    _autoEnterSuppressed = value;
+    // 立即用最近一次的状态重发，让原生开关即时生效，不必等下一次 _sync。
+    final effective = _autoEnterPreference && !value;
+    if (_ios) {
+      final sent = _iosSent;
+      if (sent == null) return;
+      final next = (
+        player: sent.player,
+        playing: sent.playing,
+        autoEnter: effective,
+        duration: sent.duration,
+        position: sent.position,
+      );
+      if (_iosSent == next) return;
+      _iosSent = next;
+      unawaited(_updateIOS(
+        next.player, next.playing, next.autoEnter, next.duration,
+        next.position, ++_iosUpdate,
+      ));
+    } else if (_sent != null) {
+      final next = <String, Object>{
+        ..._sent!,
+        'autoEnter': effective,
+      };
+      if (mapEquals(next, _sent)) return;
+      _sent = next;
+      unawaited(
+        _channel
+            .invokeMethod<void>('updatePictureInPicture', next)
+            .catchError((Object _) {}),
+      );
+    }
+  }
+
   void update({
     required double aspectRatio,
     required bool playing,
@@ -163,6 +209,8 @@ class PictureInPicture extends ChangeNotifier {
     Duration position = Duration.zero,
   }) {
     if (!_system || !_supported) return;
+    _autoEnterPreference = autoEnter;
+    final effectiveAutoEnter = autoEnter && !_autoEnterSuppressed;
     if (_ios) {
       if (iosPlayer == null) {
         clear();
@@ -175,14 +223,14 @@ class PictureInPicture extends ChangeNotifier {
       final next = (
         player: iosPlayer,
         playing: playing,
-        autoEnter: autoEnter,
+        autoEnter: effectiveAutoEnter,
         duration: durationSeconds,
         position: positionSeconds,
       );
       if (_iosSent == next) return;
       _iosSent = next;
       unawaited(_updateIOS(
-        iosPlayer, playing, autoEnter, durationSeconds, positionSeconds,
+        iosPlayer, playing, effectiveAutoEnter, durationSeconds, positionSeconds,
         ++_iosUpdate,
       ));
       return;
@@ -192,7 +240,7 @@ class PictureInPicture extends ChangeNotifier {
       'playing': playing,
       'hasPrevious': hasPrevious,
       'hasNext': hasNext,
-      'autoEnter': autoEnter,
+      'autoEnter': effectiveAutoEnter,
     };
     if (mapEquals(next, _sent)) return;
     _sent = next;

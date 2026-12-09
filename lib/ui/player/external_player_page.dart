@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../app_language.dart';
 import '../../external_player.dart';
 import '../../local_store.dart';
+import '../../picture_in_picture.dart';
 import '../../playback_session.dart';
 import '../shell/app_shell.dart';
 import '../widgets/form_text_field.dart';
@@ -36,6 +37,10 @@ class _ExternalPlayerPageState extends State<ExternalPlayerPage> {
   @override
   void initState() {
     super.initState();
+    // 本页 push 出来会覆盖正在播放的画面。iOS 的自动画中画会把「内联视频被
+    // 新页面覆盖」判为用户离开视频而自动起画中画，用户返回后还得手动关，多
+    // 一步操作。这里临时抑制自动进入，dispose 时恢复；手动画中画不受影响。
+    PictureInPicture.instance.setAutoEnterSuppressed(true);
     _selected = widget.store.defaultPlayerKind;
     _mode = EncodingMode.fromRaw(widget.store.playerEncodingMode);
     _custom = TextEditingController(text: widget.store.customPlayerTemplate);
@@ -43,6 +48,7 @@ class _ExternalPlayerPageState extends State<ExternalPlayerPage> {
 
   @override
   void dispose() {
+    PictureInPicture.instance.setAutoEnterSuppressed(false);
     _custom.dispose();
     super.dispose();
   }
