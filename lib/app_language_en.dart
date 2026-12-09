@@ -1376,7 +1376,7 @@ const englishTexts = <String, String>{
   'scheme 待真机实测': 'Scheme pending device verification',
   '还没填自定义播放器：我的 → 播放 → 默认播放器': 'Custom player is not set: Me → Playback → Default player',
   '{0}：没装这个 App，或设置不对': '{0}: app not installed or misconfigured',
-  '这条线路要带请求头，{0} 带不了，可能播不出来。\n可以换 Lumenic 或 Infuse，或用内置播放器。': 'This stream needs request headers, which {0} cannot send; playback may fail.\nTry Lumenic or Infuse, or use the built-in player.',
+  '这条线路要带请求头，{0} 带不了，可能播不出来。\n可以换 Lumenic 或 Fileball，或用内置播放器。': 'This stream needs request headers, which {0} cannot send; playback may fail.\nTry Lumenic or Fileball, or use the built-in player.',
   '内置播放器打不开这个格式。可以用外部播放器（Infuse / VLC 等）试试。': 'The built-in player cannot open this format. Try an external player (Infuse / VLC, etc.).',
   '没有可用的播放线路': 'No playback stream available',
   '已复制播放链接': 'Playback link copied',

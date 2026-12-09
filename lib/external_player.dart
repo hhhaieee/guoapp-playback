@@ -105,7 +105,7 @@ const kPlayers = <PlayerSpec>[
     name: 'lenna',
     template: 'lenna://x-callback-url/play?url=',
     encoding: EncodingMode.auto,
-    supportsHeaders: false,
+    supportsHeaders: true,
   ),
   PlayerSpec(
     id: 'infuse',
@@ -119,23 +119,16 @@ const kPlayers = <PlayerSpec>[
     name: 'Fileball',
     template: 'filebox://play?url=',
     encoding: EncodingMode.auto,
-    supportsHeaders: false,
+    supportsHeaders: true,
   ),
   PlayerSpec(
     id: 'vidhub',
     name: 'VidHub',
     template: 'open-vidhub://x-callback-url/play?url=',
     encoding: EncodingMode.auto,
-    supportsHeaders: false,
+    supportsHeaders: true,
   ),
-  PlayerSpec(
-    id: 'iina',
-    name: 'IINA',
-    template: 'iina://weblink?url=',
-    encoding: EncodingMode.auto,
-    supportsHeaders: false,
-  ),
-  // 以下 9~12 项在 INSAV 包内只出现显示名，没有 scheme 模板，需真机实测。
+  // 以下项在 INSAV 包内只出现显示名，没有 scheme 模板，需真机实测。
   PlayerSpec(
     id: 'alook',
     name: 'Alook',
@@ -149,7 +142,7 @@ const kPlayers = <PlayerSpec>[
     name: 'Safari',
     template: '{link}',
     encoding: EncodingMode.raw,
-    supportsHeaders: false,
+    supportsHeaders: true,
   ),
   PlayerSpec(
     id: 'custom',
@@ -292,7 +285,7 @@ Future<bool> launchInBrowser(String url) =>
 String t1NotInstalled(String name) => tr('{0}：没装这个 App，或设置不对', [name]);
 String get t2CustomEmpty => tr('还没填自定义播放器：我的 → 播放 → 默认播放器');
 String t3NeedsHeaders(String name) => tr(
-    '这条线路要带请求头，{0} 带不了，可能播不出来。\n可以换 Lumenic 或 Infuse，或用内置播放器。',
+    '这条线路要带请求头，{0} 带不了，可能播不出来。\n可以换 Lumenic 或 Fileball，或用内置播放器。',
     [name]);
 String get t4BuiltinCantPlay =>
     tr('内置播放器打不开这个格式。可以用外部播放器（Infuse / VLC 等）试试。');
@@ -396,8 +389,8 @@ Future<bool> handoffToExternalPlayer({
             child: const Text('Lumenic'),
           ),
           TextButton(
-            onPressed: () => Navigator.pop(context, 'infuse'),
-            child: const Text('Infuse'),
+            onPressed: () => Navigator.pop(context, 'fileball'),
+            child: const Text('Fileball'),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, 'builtin'),

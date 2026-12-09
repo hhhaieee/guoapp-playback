@@ -67,8 +67,8 @@ class _ExternalPlayerPageState extends State<ExternalPlayerPage> {
             child: const Text('Lumenic'),
           ),
           TextButton(
-            onPressed: () => Navigator.pop(context, 'infuse'),
-            child: const Text('Infuse'),
+            onPressed: () => Navigator.pop(context, 'fileball'),
+            child: const Text('Fileball'),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, 'builtin'),
@@ -119,7 +119,12 @@ class _ExternalPlayerPageState extends State<ExternalPlayerPage> {
     }
 
     // 需要请求头但播放器不支持 → 警告 + 替代（不静默跳转）。
-    if (line.requiresHeaders && !spec.supportsHeaders) {
+    // 桥地址(127.0.0.1)的请求头由 Go 桥代发，外部播放器只需请求本机地址，
+    // 与 handoffToExternalPlayer 主链路保持一致：桥地址不该触发 T3 误拦截。
+    final isBridgeUrl = line.url.startsWith('http://127.0.0.1:') ||
+        line.url.startsWith('https://127.0.0.1:');
+    final needsHeaders = !isBridgeUrl && line.requiresHeaders;
+    if (needsHeaders && !spec.supportsHeaders) {
       await _warnHeaders(spec);
       return;
     }
