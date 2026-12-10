@@ -11,6 +11,7 @@ import '../../source_catalog.dart';
 import '../app_scope.dart';
 import '../player/playback_handle.dart';
 import '../player/playback_page.dart';
+import '../widgets/choice_panel.dart';
 
 /// 推荐页是否处于可见 tab。切到首页/找剧/搜索等其它 tab 时应释放播放器，
 /// 避免刷剧音频在后台继续播放（IndexedStack 会保活页面，不会自动 dispose）。
@@ -45,6 +46,18 @@ class _RecommendPageState extends State<RecommendPage> {
   // 随机推荐：core 返回的推荐顺序固定，这里在 Dart 层打乱。
   // 每次强制刷新换一个 seed，保证「点刷新」能重新随机，而不是老顺序。
   int _shuffleSeed = 0;
+  // 支持的站源（含可切换）。不支持 recommends 的源会用「全部剧」随机填充。
+  late final List<SourceSite> _allSources;
+  // 「全部剧」模式的分页游标（catalog 用递增 page，与推荐接口的 more 不同）。
+  int _catalogPage = 1;
+
+  bool get _currentRecommends {
+    if (_sourceId.isEmpty) return false;
+    for (final site in _allSources) {
+      if (site.id == _sourceId) return site.recommends;
+    }
+    return false;
+  }
   bool _pageActive = true;
   bool _fullscreen = false;
 
@@ -55,11 +68,23 @@ class _RecommendPageState extends State<RecommendPage> {
     _fullscreen = recommendFullscreen.value;
     recommendActive.addListener(_onActiveChanged);
     recommendFullscreen.addListener(_onFullscreenChanged);
-    _sources = [
+    // 初始 seed 用时间戳，保证每次进推荐页顺序都不同。
+    _shuffleSeed = DateTime.now().microsecondsSinceEpoch;
+    // 可切换站源：所有可用源都列出；支持 recommends 的走推荐，
+    // 不支持的走「全部剧」并随机洗牌。
+    _allSources = [
       for (final site in widget.store.sources)
-        if (site.available && site.recommends) site,
+        if (site.available) site,
     ];
-    if (_sources.isNotEmpty) _sourceId = _sources.first.id;
+    _sources = _allSources;
+    if (_sources.isNotEmpty) {
+      // 默认优先选中支持推荐的源，其次第一个可用源。
+      final preferred = _sources.firstWhere(
+        (s) => s.recommends,
+        orElse: () => _sources.first,
+      );
+      _sourceId = preferred.id;
+    }
     unawaited(_load());
   }
 
@@ -94,16 +119,30 @@ class _RecommendPageState extends State<RecommendPage> {
     try {
       // 强制刷新时换 seed，让同一批剧也能洗出不同顺序。
       if (force) _shuffleSeed = DateTime.now().microsecondsSinceEpoch;
-      final page = await _repo.recommendations(
-        _sourceId,
-        SourceCatalog.recommendGenre,
-        more: more,
-        force: force,
-      );
+      // 支持推荐接口用 recommendations；不支持的源用「全部剧」随机填充。
+      final CatalogPage page;
+      if (_currentRecommends) {
+        page = await _repo.recommendations(
+          _sourceId,
+          SourceCatalog.recommendGenre,
+          more: more,
+          force: force,
+        );
+      } else {
+        if (!more) _catalogPage = 1;
+        page = await _repo.catalog(
+          _sourceId,
+          page: _catalogPage,
+          category: '',
+          force: force,
+        );
+        if (page.hasMore) _catalogPage++;
+      }
       if (!mounted || generation != _generation) return;
       // 随机化：按 seed 洗牌，避免每次进推荐页/刷新都是固定顺序。
+      // 每批用不同的偏移，保证「加载更多」追加的批次顺序也彼此不同。
       final shuffled = List<Drama>.from(page.items)
-        ..shuffle(Random(_shuffleSeed + (more ? _items.length : 0)));
+        ..shuffle(Random(_shuffleSeed + _items.length + (force ? 1 : 0)));
       setState(() {
         _items = more ? [..._items, ...shuffled] : shuffled;
         _hasMore = page.hasMore;
@@ -131,9 +170,30 @@ class _RecommendPageState extends State<RecommendPage> {
       _hasMore = true;
       _error = null;
       _current = 0;
+      _catalogPage = 1;
       _shuffleSeed = DateTime.now().microsecondsSinceEpoch;
     });
     unawaited(_load());
+  }
+
+  /// 顶部站源按钮：弹出选源面板，切换到其它站源后重新随机加载。
+  Future<void> _pickSource() async {
+    if (_allSources.isEmpty) return;
+    final value = await showChoicePanel<String>(
+      context: context,
+      title: tr('选择站源'),
+      options: [
+        for (final site in _allSources)
+          ChoiceOption(
+            site.id,
+            site.recommends ? site.name : '${site.name}（全部·随机）',
+          ),
+      ],
+      selected: _sourceId,
+      grid: ChoiceGrid.sources,
+    );
+    if (value == null || !mounted) return;
+    _selectSource(value);
   }
 
   void _step(int delta) {
@@ -279,10 +339,32 @@ class _RecommendPageState extends State<RecommendPage> {
           ),
           if (source != null)
             Padding(
-              padding: const EdgeInsets.only(left: 4),
-              child: Text(
-                source.name,
-                style: const TextStyle(color: Colors.white60, fontSize: 11),
+              padding: const EdgeInsets.only(left: 2),
+              child: InkWell(
+                onTap: _pickSource,
+                borderRadius: BorderRadius.circular(12),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        source.name,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      const Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        color: Colors.white,
+                        size: 16,
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
         ],
@@ -362,6 +444,8 @@ class _FeedCellState extends State<_FeedCell> {
         index: 0,
         autoplay: true,
         preopen: false,
+        // 推荐刷剧流刷过的剧不写入观看历史。
+        recordHistory: false,
       );
       _handle = handle;
       if (mounted) setState(() {});

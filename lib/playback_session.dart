@@ -80,6 +80,7 @@ class PlaybackSession extends ChangeNotifier {
     required int index,
     double position = 0,
     bool autoplay = true,
+    this.recordHistory = true,
   }) : _engaged = autoplay,
        _index = index,
        _epoch = store.profileEpoch {
@@ -276,6 +277,8 @@ class PlaybackSession extends ChangeNotifier {
 
   final AppRepository repository;
   final LocalStore store;
+  /// 是否把观看进度写入历史。推荐刷剧流为 false：刷过的剧不进历史。
+  final bool recordHistory;
   DramaDetail detail;
   Player _player;
   Player? _standby;
@@ -1970,6 +1973,7 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   Future<void> saveProgress({bool quiet = false}) async {
+    if (!recordHistory) return;
     if (!_engaged || _openedIndex < 0 || store.profileEpoch != _epoch) return;
     final position = player.state.position.inMilliseconds / 1000;
     final duration = player.state.duration.inMilliseconds / 1000;

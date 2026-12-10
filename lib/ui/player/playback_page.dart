@@ -350,6 +350,8 @@ class _PlaybackPageState extends State<PlaybackPage> {
         handle: widget.handle,
         followSensor: false,
         onFullscreen: _exitFeedFullscreen,
+        // 退出全屏箭头/系统返回键都回到推荐刷剧流，而不是停在标准竖屏播放器。
+        onExit: _exitFeedFullscreen,
         onMiniWindow:
             _pip.available && (!Platform.isIOS || !_audio)
                 ? () => unawaited(_enterMini())

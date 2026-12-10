@@ -44,12 +44,16 @@ class LandscapePlayerPage extends StatefulWidget {
     required this.store,
     required this.handle,
     this.onFullscreen,
+    this.onExit,
     this.onMiniWindow,
     this.followSensor = true,
   });
   final LocalStore store;
   final PlaybackHandle handle;
   final VoidCallback? onFullscreen;
+  /// 退出全屏/返回时优先回调（推荐刷剧流全屏态用它回到刷剧流）。
+  /// 不传时退回默认的「仅旋转屏幕」行为。
+  final VoidCallback? onExit;
   final bool followSensor;
   final VoidCallback? onMiniWindow;
 
@@ -372,9 +376,20 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       setState(() => _panel = null);
       _scheduleHide();
     } else if (full) {
-      _rotate(true);
+      _exit();
     } else if (_selecting) {
       _select(false);
+    }
+  }
+
+  /// 退出全屏：推荐刷剧流全屏态由外层回调负责回到刷剧流并转竖屏，
+  /// 其余场景只把屏幕转回竖屏（保留标准播放器的竖屏详情布局）。
+  void _exit() {
+    final onExit = widget.onExit;
+    if (onExit != null) {
+      onExit();
+    } else {
+      _rotate(true);
     }
   }
 
@@ -493,6 +508,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     scope: PlayerInputScope.video,
     onHint: _say,
     onFullscreen:
+        widget.onExit ??
         widget.onFullscreen ??
         () => _rotate(
           MediaQuery.sizeOf(context).width > MediaQuery.sizeOf(context).height,
@@ -831,7 +847,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           height: 56,
           child: Row(
             children: [
-              _icon(Icons.arrow_back_rounded, tr('退出全屏'), () => _rotate(true)),
+              _icon(Icons.arrow_back_rounded, tr('退出全屏'), _exit),
               if (PlayerHomeButton.available(context))
                 const PlayerHomeButton(size: 44),
               const SizedBox(width: 4),

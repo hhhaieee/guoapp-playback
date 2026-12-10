@@ -42,6 +42,7 @@ class PlaybackHandle {
     bool autoplay = true,
     bool preopen = true,
     bool television = false,
+    bool recordHistory = true,
   }) {
     final preferences = store.playbackPreferences;
     final decoder = preferences.televisionDecoder;
@@ -70,6 +71,7 @@ class PlaybackHandle {
       index: index,
       position: position,
       autoplay: autoplay,
+      recordHistory: recordHistory,
     );
   }
 
