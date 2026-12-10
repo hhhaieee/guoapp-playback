@@ -469,15 +469,24 @@ class AppShellState extends State<AppShell> {
                 if (!covered)
                   ValueListenableBuilder<bool>(
                     valueListenable: recommendFullscreen,
-                    builder: (context, fullscreen, _) => fullscreen
-                        ? const SizedBox.shrink()
-                        : _PhoneDock(
-                            tabs: tabs,
-                            selected: _tab,
-                            badged: _badged,
-                            onTap: _tap,
-                            onSearch: () => _openSearch(),
-                          ),
+                    // 必须用 Positioned 包裹：Stack 里的非定位子元素会被摆到
+                    // 左上角（topStart），导致底部胶囊菜单跑到屏幕顶部。
+                    // 全屏时保留一个零尺寸的 Positioned 占位即可，不要返回
+                    // 裸 SizedBox.shrink()（那同样是非定位子元素）。
+                    builder: (context, fullscreen, _) => Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: fullscreen
+                          ? const SizedBox.shrink()
+                          : _PhoneDock(
+                              tabs: tabs,
+                              selected: _tab,
+                              badged: _badged,
+                              onTap: _tap,
+                              onSearch: () => _openSearch(),
+                            ),
+                    ),
                   ),
               ],
             ),
