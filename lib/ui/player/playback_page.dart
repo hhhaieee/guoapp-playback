@@ -417,12 +417,14 @@ class _PlaybackPageState extends State<PlaybackPage> {
       FormFactor.phone => PortraitPlayerPage(
         store: widget.store,
         handle: widget.handle,
-        onFullscreen: _wideVideo
+        // 推荐刷剧流：无论竖屏剧还是横屏剧，点全屏一律进入标准播放器，
+        // 不继承推荐竖排按钮 / 底部菜单。
+        onFullscreen: widget.feedMode
+            ? _enterFeedFullscreen
+            : _wideVideo
             ? () => unawaited(
                 AppDevice.setPlayerOrientation(PlayerOrientation.landscape),
               )
-            : widget.feedMode
-            ? _enterFeedFullscreen
             : null,
         onShortcutFullscreen: widget.feedMode ? _enterFeedFullscreen : null,
         onMiniWindow: mini,

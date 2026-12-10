@@ -335,14 +335,30 @@ class _FeedCellState extends State<_FeedCell> {
     final generation = ++_generation;
     final repo = AppScope.of(context).repository;
     try {
-      final detail = await repo.detail(widget.drama);
+      // 详情与季列表并发拉取：detail action 不带 seasons，必须单独调 seasons
+      // 才能让推荐流的选集面板出现「选季」标签（与正常播放器一致）。
+      final detailFuture = repo.detail(widget.drama);
+      final seasonsFuture = repo.seasons(widget.drama).catchError(
+        (Object _) => <DramaSeason>[],
+      );
+      final detail = await detailFuture;
+      final seasons = await seasonsFuture;
       if (!mounted || generation != _generation) return;
       if (detail.episodes.isEmpty) throw StateError(tr('暂无可播放的分集'));
       if (!widget.active) return;
+      // 注入季列表：让推荐流选集面板也能切季。
+      final detailWithSeasons = seasons.isEmpty
+          ? detail
+          : DramaDetail(
+              detail.drama,
+              detail.episodes,
+              warning: detail.warning,
+              seasons: seasons,
+            );
       final handle = PlaybackHandle(
         repository: repo,
         store: widget.store,
-        detail: detail,
+        detail: detailWithSeasons,
         index: 0,
         autoplay: true,
         preopen: false,

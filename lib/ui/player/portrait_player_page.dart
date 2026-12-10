@@ -751,12 +751,18 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           onTap: () => unawaited(session.toggleDanmaku()),
         ),
         // 详情（剧集详情页面）
+        // 推荐流里推荐播放器正在播，打开详情时抑制「点开剧集直接播放」，
+        // 否则详情页会再起一个播放器，与推荐播放器抢同一集。
         action(
           icon: Icons.info_outline_rounded,
           label: tr('详情'),
           onTap: () => openPage<void>(
             context,
-            (_) => DetailPage(store: widget.store, drama: drama),
+            (_) => DetailPage(
+              store: widget.store,
+              drama: drama,
+              suppressDirectPlay: widget.feedMode,
+            ),
           ),
         ),
         // 设置

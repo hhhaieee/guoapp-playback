@@ -167,10 +167,14 @@ class DetailPage extends StatefulWidget {
     required this.store,
     required this.drama,
     this.autoplay = false,
+    this.suppressDirectPlay = false,
   });
   final LocalStore store;
   final Drama drama;
   final bool autoplay;
+  /// 从推荐刷剧流打开详情时置 true：此时推荐播放器本身在播，
+  /// 即使开了「点开剧集直接播放」也不该在详情页又起一个播放器。
+  final bool suppressDirectPlay;
 
   @override
   State<DetailPage> createState() => _DetailPageState();
@@ -195,6 +199,7 @@ class _DetailPageState extends State<DetailPage> {
   PlaybackHandle? _watched;
   late final bool _direct =
       !AppScope.of(context).television &&
+      !widget.suppressDirectPlay &&
       widget.store.playbackPreferences.directPlay;
   late bool _autoplayPending = widget.autoplay || _direct;
   late bool _curtain = widget.autoplay || _direct;
