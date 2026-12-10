@@ -100,6 +100,17 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
   /// 不走它，故均不受影响。已经手动进入画中画时不摘，避免中断用户主动的画中画。
   @objc private func appWillResignActive() {
     appInBackground = true
+    // 外部播放会话（跳外部播放器/浏览器）抑制期间：绝不能解除自动进入开关。
+    // 过去这里无条件 clearAutoEnterSuppression()，会把外部会话抑制期间刚关掉的
+    // canStartPictureInPictureAutomaticallyFromInline 又打开，系统随即在退后台时
+    // 拉起画中画，用户从外部 App 回来还得手动关。外部会话期间保持关闭并摘层。
+    if externalSessionSuppress {
+      controller.canStartPictureInPictureAutomaticallyFromInline = false
+      if selectedHandle != nil, !controller.isPictureInPictureActive {
+        layer.removeFromSuperlayer()
+      }
+      return
+    }
     // 用户主动离开（上滑 Home / 锁屏）：若偏好是自动画中画，解除上一步
     // 「返回全屏」留下的自动进入抑制。抑制只在返回那一刻短暂有效，用于掐断
     // 视图重建时的死循环；到了下一次真正离开时应当放行，否则残留到下一次

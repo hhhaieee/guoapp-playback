@@ -12,7 +12,9 @@ import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import '../app_scope.dart';
+import '../detail/detail_page.dart';
 import '../downloads/download_actions.dart';
+import '../shell/app_shell.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../widgets/contained_slider.dart';
@@ -620,7 +622,245 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     );
   }
 
+  /// 推荐刷剧流的沉浸式控制层：右侧竖排动作按钮 + 底部剧集信息。
+  /// 按钮从上到下：追剧、选集、全屏、弹幕、详情、设置。
+  Widget _feedControls(BuildContext context) {
+    final session = _session;
+    final live = MediaQuery.paddingOf(context);
+    final right = live.right;
+    final bottom = live.bottom;
+    final drama = session.detail.drama;
+    final count = session.detail.episodes.length;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // 顶部渐变，保证标题可读。
+        IgnorePointer(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: _Shade(height: 150, top: true),
+          ),
+        ),
+        // 底部渐变，保证剧名/简介可读。
+        IgnorePointer(
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: _Shade(height: 260, top: false),
+          ),
+        ),
+        // 顶部标题：剧名 + 第几集。
+        Positioned(
+          left: live.left + 16,
+          right: right + 72,
+          top: live.top + 10,
+          child: _chrome(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  tr('推荐'),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  tr('官方免费短剧 · 上滑换剧'),
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ),
+        // 右侧竖排按钮。
+        Positioned(
+          right: right + 10,
+          bottom: bottom + 150,
+          child: _chrome(_feedActionRail(drama)),
+        ),
+        // 底部剧集信息。
+        Positioned(
+          left: live.left + 16,
+          right: right + 76,
+          bottom: bottom + 14,
+          child: _chrome(_feedInfo(drama, count)),
+        ),
+      ],
+    );
+  }
+
+  Widget _feedActionRail(Drama drama) {
+    final session = _session;
+    final colors = Theme.of(context).colorScheme;
+    Widget action({
+      required IconData icon,
+      required String label,
+      required VoidCallback onTap,
+      IconData? activeIcon,
+      bool active = false,
+    }) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Material(
+              color: Colors.black.withValues(alpha: .42),
+              shape: const CircleBorder(),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () {
+                  _wake();
+                  onTap();
+                },
+                child: SizedBox(
+                  width: 46,
+                  height: 46,
+                  child: Icon(
+                    active && activeIcon != null ? activeIcon : icon,
+                    color: active ? colors.primaryFixedDim : Colors.white,
+                    size: 24,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 11,
+                shadows: [Shadow(color: Color(0x66000000), blurRadius: 2)],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // 追剧
+        _FeedFollowAction(store: widget.store, drama: drama),
+        const SizedBox(height: 14),
+        // 选集
+        action(
+          icon: Icons.view_list_rounded,
+          label: tr('选集'),
+          onTap: () => unawaited(_openEpisodes()),
+        ),
+        // 全屏
+        action(
+          icon: Icons.fullscreen_rounded,
+          label: tr('全屏'),
+          onTap: () {
+            final fullscreen = widget.onShortcutFullscreen ?? widget.onFullscreen;
+            fullscreen?.call();
+          },
+        ),
+        // 弹幕
+        action(
+          icon: Icons.subtitles_off_rounded,
+          activeIcon: Icons.subtitles_rounded,
+          label: tr('弹幕'),
+          active: session.danmakuEnabled,
+          onTap: () => unawaited(session.toggleDanmaku()),
+        ),
+        // 详情（剧集详情页面）
+        action(
+          icon: Icons.info_outline_rounded,
+          label: tr('详情'),
+          onTap: () => openPage<void>(
+            context,
+            (_) => DetailPage(store: widget.store, drama: drama),
+          ),
+        ),
+        // 设置
+        action(
+          icon: Icons.tune_rounded,
+          label: tr('设置'),
+          onTap: () => unawaited(_openSettings()),
+        ),
+      ],
+    );
+  }
+
+  Widget _feedInfo(Drama drama, int count) {
+    final session = _session;
+    final synopsis = drama.description.trim();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.primary,
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                tr('精'),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              '@${drama.source}',
+              style: const TextStyle(color: Colors.white70, fontSize: 13),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          drama.title,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 18,
+            fontWeight: FontWeight.w800,
+            shadows: [Shadow(color: Color(0x66000000), blurRadius: 2)],
+          ),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            const Icon(Icons.play_circle_outline, size: 15, color: Colors.white),
+            const SizedBox(width: 4),
+            Text(
+              tr('第 {0} 集 · 共 {1} 集', [
+                session.episode.label,
+                count,
+              ]),
+              style: const TextStyle(color: Colors.white, fontSize: 13),
+            ),
+          ],
+        ),
+        if (synopsis.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(
+            synopsis,
+            style: const TextStyle(color: Colors.white70, fontSize: 12),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ],
+    );
+  }
+
   Widget _controls(BuildContext context) {
+    if (widget.feedMode) return _feedControls(context);
     final session = _session;
     final live = MediaQuery.paddingOf(context);
     final padding = _bars = EdgeInsets.only(
@@ -1144,6 +1384,53 @@ class _PagePhysics extends BouncingScrollPhysics {
   @override
   SpringDescription get spring =>
       SpringDescription.withDampingRatio(mass: .5, stiffness: 400, ratio: 1);
+}
+
+/// 推荐流右侧竖排的「追剧」按钮，带已追剧状态与文字标签。
+class _FeedFollowAction extends StatelessWidget {
+  const _FeedFollowAction({required this.store, required this.drama});
+  final LocalStore store;
+  final Drama drama;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: store,
+    builder: (context, _) {
+      final followed = store.isFavorite(drama.id);
+      final colors = Theme.of(context).colorScheme;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Material(
+            color: Colors.black.withValues(alpha: .42),
+            shape: const CircleBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => store.toggleFavorite(drama).catchError((Object _) {}),
+              child: SizedBox(
+                width: 46,
+                height: 46,
+                child: Icon(
+                  followed ? Icons.bookmark_rounded : Icons.bookmark_add_outlined,
+                  color: followed ? colors.primaryFixedDim : Colors.white,
+                  size: 24,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            followed ? tr('已追剧') : tr('追剧'),
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 11,
+              shadows: [Shadow(color: Color(0x66000000), blurRadius: 2)],
+            ),
+          ),
+        ],
+      );
+    },
+  );
 }
 
 class _Shade extends StatelessWidget {

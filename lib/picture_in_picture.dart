@@ -71,7 +71,11 @@ class PictureInPicture extends ChangeNotifier {
 
   bool get available => switch (defaultTargetPlatform) {
     TargetPlatform.android => _supported,
-    TargetPlatform.iOS => _supported && (_iosPossible || _active),
+    // iOS 只以「系统是否支持画中画」为准。之前用 (_iosPossible || _active)
+    // 判断，但跳外部播放器抑制期间原生会物理摘掉画中画 layer，导致
+    // isPictureInPicturePossible 变 false 并回传，画中画按钮随之消失；
+    // 手动点画中画时原生会重新挂 layer 并补一帧，因此按钮应始终可见。
+    TargetPlatform.iOS => _supported,
     TargetPlatform.windows ||
     TargetPlatform.macOS ||
     TargetPlatform.linux => true,
@@ -172,7 +176,17 @@ class PictureInPicture extends ChangeNotifier {
     final effective = _autoEnterPreference && !value;
     if (_ios) {
       final sent = _iosSent;
-      if (sent == null) return;
+      if (sent == null) {
+        // 播放器状态还没同步/已释放，也要把抑制状态同步给原生，否则
+        // externalSessionSuppress 残留 true，画中画 layer 一直被摘，
+        // 自动画中画与手动画中画按钮都会失效。原生 update 在 handle 为
+        // nil 时只更新抑制状态，不会误选播放器。
+        await _iosChannel.invokeMethod<void>('updatePictureInPicture', {
+          'suppress': value,
+          'autoEnter': effective,
+        }).catchError((Object _) {});
+        return;
+      }
       final next = (
         player: sent.player,
         playing: sent.playing,

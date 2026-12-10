@@ -231,6 +231,9 @@ class AppShellState extends State<AppShell> {
 
   void _select(AppTab tab) {
     _barsShown.value = true;
+    // 切到非推荐 tab 时，通知推荐页释放播放器（IndexedStack 会保活页面，
+    // 不主动释放的话刷剧音频会在后台继续播放）。
+    recommendActive.value = tab == AppTab.recommend;
     setState(() => _tab = tab);
   }
 
@@ -343,7 +346,11 @@ class AppShellState extends State<AppShell> {
   }
 
   Widget _root(AppTab tab) => switch (tab) {
-    AppTab.explore => ExplorePage(key: _explore, store: widget.store),
+    AppTab.explore => ExplorePage(
+      key: _explore,
+      store: widget.store,
+      feed: _exploreFeed,
+    ),
     AppTab.recommend => RecommendPage(store: widget.store),
 
     AppTab.search => SearchTab(
@@ -426,6 +433,14 @@ class AppShellState extends State<AppShell> {
         _tab != AppTab.find &&
         !tabs.contains(_tab)) {
       _tab = AppTab.explore;
+    }
+    // 同步推荐页激活状态（含冷启动直接落在推荐 tab 的情况）。
+    // 用 postFrame 延迟，避免在 build 中 notifyListeners 引发重入。
+    final activeRecommend = _tab == AppTab.recommend;
+    if (recommendActive.value != activeRecommend) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) recommendActive.value = activeRecommend;
+      });
     }
     final covered = _navigator?.canPop() ?? false;
     return PopScope(

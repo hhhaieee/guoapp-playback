@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 
@@ -10,6 +11,10 @@ import '../../source_catalog.dart';
 import '../app_scope.dart';
 import '../player/playback_handle.dart';
 import '../player/playback_page.dart';
+
+/// 推荐页是否处于可见 tab。切到首页/找剧/搜索等其它 tab 时应释放播放器，
+/// 避免刷剧音频在后台继续播放（IndexedStack 会保活页面，不会自动 dispose）。
+final ValueNotifier<bool> recommendActive = ValueNotifier<bool>(true);
 
 /// 「推荐」标签页：抖音式全屏短剧刷剧流。
 /// 上滑换下一部剧、下滑回上一部；每部剧懒加载详情并进入完整播放器，
@@ -37,10 +42,16 @@ class _RecommendPageState extends State<RecommendPage> {
   String? _error;
   int _generation = 0;
   int _current = 0;
+  // 随机推荐：core 返回的推荐顺序固定，这里在 Dart 层打乱。
+  // 每次强制刷新换一个 seed，保证「点刷新」能重新随机，而不是老顺序。
+  int _shuffleSeed = 0;
+  bool _pageActive = true;
 
   @override
   void initState() {
     super.initState();
+    _pageActive = recommendActive.value;
+    recommendActive.addListener(_onActiveChanged);
     _sources = [
       for (final site in widget.store.sources)
         if (site.available && site.recommends) site,
@@ -49,9 +60,15 @@ class _RecommendPageState extends State<RecommendPage> {
     unawaited(_load());
   }
 
+  void _onActiveChanged() {
+    if (!mounted || _pageActive == recommendActive.value) return;
+    setState(() => _pageActive = recommendActive.value);
+  }
+
   @override
   void dispose() {
     _generation++;
+    recommendActive.removeListener(_onActiveChanged);
     _pages.dispose();
     super.dispose();
   }
@@ -66,6 +83,8 @@ class _RecommendPageState extends State<RecommendPage> {
       _error = null;
     });
     try {
+      // 强制刷新时换 seed，让同一批剧也能洗出不同顺序。
+      if (force) _shuffleSeed = DateTime.now().microsecondsSinceEpoch;
       final page = await _repo.recommendations(
         _sourceId,
         SourceCatalog.recommendGenre,
@@ -73,8 +92,11 @@ class _RecommendPageState extends State<RecommendPage> {
         force: force,
       );
       if (!mounted || generation != _generation) return;
+      // 随机化：按 seed 洗牌，避免每次进推荐页/刷新都是固定顺序。
+      final shuffled = List<Drama>.from(page.items)
+        ..shuffle(Random(_shuffleSeed + (more ? _items.length : 0)));
       setState(() {
-        _items = more ? [..._items, ...page.items] : page.items;
+        _items = more ? [..._items, ...shuffled] : shuffled;
         _hasMore = page.hasMore;
         _error = page.warning.isEmpty ? null : page.warning;
         _loading = _more = false;
@@ -100,6 +122,7 @@ class _RecommendPageState extends State<RecommendPage> {
       _hasMore = true;
       _error = null;
       _current = 0;
+      _shuffleSeed = DateTime.now().microsecondsSinceEpoch;
     });
     unawaited(_load());
   }
@@ -148,7 +171,7 @@ class _RecommendPageState extends State<RecommendPage> {
                 key: ValueKey(_items[index].id),
                 store: widget.store,
                 drama: _items[index],
-                active: index == _current,
+                active: _pageActive && index == _current,
               ),
             ),
           // 顶部「推荐 · 官方免费短剧 · 上滑换剧」条。

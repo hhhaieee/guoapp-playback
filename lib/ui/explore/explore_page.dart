@@ -27,8 +27,12 @@ import 'explore_hero.dart';
 import 'source_actions.dart';
 
 class ExplorePage extends StatefulWidget {
-  const ExplorePage({super.key, required this.store});
+  const ExplorePage({super.key, required this.store, this.feed});
   final LocalStore store;
+  /// 由 AppShell 统一持有的 ExploreFeed，与搜索页共用同一实例。
+  /// 两个实例会各自在构造时 cancelRecommendations()，共用同一 scope
+  /// 而互相取消，导致冷启动首页偶发 context canceled。
+  final ExploreFeed? feed;
 
   @override
   State<ExplorePage> createState() => ExplorePageState();
@@ -53,12 +57,14 @@ class ExplorePageState extends State<ExplorePage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _explore ??= ExploreFeed(AppScope.of(context).repository, widget.store);
+    _explore ??= widget.feed ??
+        ExploreFeed(AppScope.of(context).repository, widget.store);
   }
 
   @override
   void dispose() {
-    _explore?.dispose();
+    // 共享实例由 AppShell 统一释放，这里不能提前 dispose。
+    if (widget.feed == null) _explore?.dispose();
     _pager?.dispose();
     _scroll.dispose();
     _search.dispose();

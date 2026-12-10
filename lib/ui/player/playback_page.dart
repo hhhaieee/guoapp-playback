@@ -333,6 +333,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
         FormFactor.phone when _padFullscreen.value => _padPage(context, mini),
         FormFactor.phone
             when _wideVideo &&
+                !widget.feedMode &&
                 !widget.store.playbackPreferences.portraitStyleForWide =>
           LandscapePlayerPage(
             store: widget.store,
@@ -366,6 +367,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
       FormFactor.pad || FormFactor.window => _padPage(context, mini),
       FormFactor.phone
           when _wideVideo &&
+              !widget.feedMode &&
               !(portraitStyle &&
                   MediaQuery.orientationOf(context) == Orientation.portrait) =>
         LandscapePlayerPage(
