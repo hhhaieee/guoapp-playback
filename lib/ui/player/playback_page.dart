@@ -75,6 +75,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
 
   @override
   void dispose() {
+    if (widget.feedMode && _feedFullscreen) {
+      recommendFullscreen.value = false;
+    }
     unawaited(VolumeKeysHud.instance.setPlayerMode(false, hudEnabled: true));
     _session.removeListener(_changed);
     _pip.removeListener(_pipChanged);
@@ -152,6 +155,8 @@ class _PlaybackPageState extends State<PlaybackPage> {
       autoEnter:
           !_television &&
           !_audio &&
+          // 推荐刷剧流内不自动进入画中画：切剧/切 tab 频繁，系统 PiP 会打断沉浸刷剧。
+          !widget.feedMode &&
           widget.store.playbackPreferences.autoPictureInPicture &&
           // 后台播放与自动画中画互斥：选了后台播放就绝不自动进画中画。
           !widget.store.playbackPreferences.backgroundPlayback,
@@ -180,6 +185,8 @@ class _PlaybackPageState extends State<PlaybackPage> {
       autoEnter:
           !_television &&
           !_audio &&
+          // 推荐刷剧流内不自动进入画中画：切剧/切 tab 频繁，系统 PiP 会打断沉浸刷剧。
+          !widget.feedMode &&
           widget.store.playbackPreferences.autoPictureInPicture &&
           // 后台播放与自动画中画互斥：选了后台播放就绝不自动进画中画。
           !widget.store.playbackPreferences.backgroundPlayback,
@@ -315,7 +322,38 @@ class _PlaybackPageState extends State<PlaybackPage> {
     );
   }
 
+  /// 推荐流里点全屏：脱离刷剧 UI，走标准横屏播放器。
+  void _enterFeedFullscreen() {
+    if (_feedFullscreen) return;
+    setState(() => _feedFullscreen = true);
+    recommendFullscreen.value = true;
+    unawaited(
+      AppDevice.setPlayerOrientation(PlayerOrientation.lockedLandscape),
+    );
+  }
+
+  /// 标准全屏播放器退出：回到推荐刷剧流。
+  void _exitFeedFullscreen() {
+    if (!_feedFullscreen) return;
+    setState(() => _feedFullscreen = false);
+    recommendFullscreen.value = false;
+    unawaited(AppDevice.setPlayerOrientation(PlayerOrientation.portrait));
+  }
+
   Widget _page(BuildContext context) {
+    // 推荐流的全屏态：直接渲染标准横屏播放器，不套推荐竖排按钮 / 底部信息。
+    if (widget.feedMode && _feedFullscreen) {
+      return LandscapePlayerPage(
+        store: widget.store,
+        handle: widget.handle,
+        followSensor: false,
+        onFullscreen: _exitFeedFullscreen,
+        onMiniWindow:
+            _pip.available && (!Platform.isIOS || !_audio)
+                ? () => unawaited(_enterMini())
+                : null,
+      );
+    }
     final form = AppScope.formFactorOf(context);
     final mini = _pip.available && (!Platform.isIOS || !_audio)
         ? () => unawaited(_enterMini())
@@ -383,7 +421,10 @@ class _PlaybackPageState extends State<PlaybackPage> {
             ? () => unawaited(
                 AppDevice.setPlayerOrientation(PlayerOrientation.landscape),
               )
+            : widget.feedMode
+            ? _enterFeedFullscreen
             : null,
+        onShortcutFullscreen: widget.feedMode ? _enterFeedFullscreen : null,
         onMiniWindow: mini,
         feedMode: widget.feedMode,
       ),

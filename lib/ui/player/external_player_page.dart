@@ -170,6 +170,10 @@ class _ExternalPlayerPageState extends State<ExternalPlayerPage> {
       case LaunchOutcome.ok:
         // 跳出去了：抑制保持到 App 回前台（app.dart 恢复），本页 dispose 不恢复。
         _launched = true;
+        // 保活 Go 流服务：本页入口和「点播放直接分发」主链路一样，跳转成功后
+        // 必须启动静音保活，否则 App 退后台后 goroutine 被 iOS 挂起，外部播放器
+        // 只能拿到几 Kb/s 的残缺流甚至播不了。回前台由 app.dart 统一 stop。
+        unawaited(ExternalPlaybackKeepAlive.start());
         break;
     }
   }
@@ -187,6 +191,8 @@ class _ExternalPlayerPageState extends State<ExternalPlayerPage> {
       final ok = await launchInBrowser(line.url);
       if (ok) {
         _launched = true;
+        // 浏览器打开桥地址同样需要保活 Go 流服务，避免退后台被挂起后龟速/播不了。
+        unawaited(ExternalPlaybackKeepAlive.start());
       } else {
         _toast(tr('没有可用的浏览器'));
       }

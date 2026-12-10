@@ -8,6 +8,10 @@ enum FormFactor { phone, pad, window, television }
 
 const televisionInset = 58.0;
 
+/// 推荐刷剧流是否进入了标准全屏播放器。
+/// 为 true 时隐藏 AppShell 底部 dock 与推荐页顶栏，让全屏播放器独占屏幕。
+final ValueNotifier<bool> recommendFullscreen = ValueNotifier<bool>(false);
+
 bool get desktopPlatform => switch (defaultTargetPlatform) {
   TargetPlatform.windows ||
   TargetPlatform.macOS ||

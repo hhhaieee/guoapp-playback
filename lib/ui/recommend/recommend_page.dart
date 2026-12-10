@@ -46,12 +46,15 @@ class _RecommendPageState extends State<RecommendPage> {
   // 每次强制刷新换一个 seed，保证「点刷新」能重新随机，而不是老顺序。
   int _shuffleSeed = 0;
   bool _pageActive = true;
+  bool _fullscreen = false;
 
   @override
   void initState() {
     super.initState();
     _pageActive = recommendActive.value;
+    _fullscreen = recommendFullscreen.value;
     recommendActive.addListener(_onActiveChanged);
+    recommendFullscreen.addListener(_onFullscreenChanged);
     _sources = [
       for (final site in widget.store.sources)
         if (site.available && site.recommends) site,
@@ -65,10 +68,16 @@ class _RecommendPageState extends State<RecommendPage> {
     setState(() => _pageActive = recommendActive.value);
   }
 
+  void _onFullscreenChanged() {
+    if (!mounted || _fullscreen == recommendFullscreen.value) return;
+    setState(() => _fullscreen = recommendFullscreen.value);
+  }
+
   @override
   void dispose() {
     _generation++;
     recommendActive.removeListener(_onActiveChanged);
+    recommendFullscreen.removeListener(_onFullscreenChanged);
     _pages.dispose();
     super.dispose();
   }
@@ -175,12 +184,14 @@ class _RecommendPageState extends State<RecommendPage> {
               ),
             ),
           // 顶部「推荐 · 官方免费短剧 · 上滑换剧」条。
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: _topBar(source),
-          ),
+          // 进入标准全屏播放器时隐藏，让全屏画面独占屏幕。
+          if (!_fullscreen)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: _topBar(source),
+            ),
         ],
       ),
     );

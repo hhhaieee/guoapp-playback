@@ -234,6 +234,8 @@ class AppShellState extends State<AppShell> {
     // 切到非推荐 tab 时，通知推荐页释放播放器（IndexedStack 会保活页面，
     // 不主动释放的话刷剧音频会在后台继续播放）。
     recommendActive.value = tab == AppTab.recommend;
+    // 离开推荐页时复位全屏态，避免 dock 被隐藏后无法恢复。
+    if (tab != AppTab.recommend) recommendFullscreen.value = false;
     setState(() => _tab = tab);
   }
 
@@ -465,17 +467,17 @@ class AppShellState extends State<AppShell> {
                   ),
                 ),
                 if (!covered)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: _PhoneDock(
-                      tabs: tabs,
-                      selected: _tab,
-                      badged: _badged,
-                      onTap: _tap,
-                      onSearch: () => _openSearch(),
-                    ),
+                  ValueListenableBuilder<bool>(
+                    valueListenable: recommendFullscreen,
+                    builder: (context, fullscreen, _) => fullscreen
+                        ? const SizedBox.shrink()
+                        : _PhoneDock(
+                            tabs: tabs,
+                            selected: _tab,
+                            badged: _badged,
+                            onTap: _tap,
+                            onSearch: () => _openSearch(),
+                          ),
                   ),
               ],
             ),

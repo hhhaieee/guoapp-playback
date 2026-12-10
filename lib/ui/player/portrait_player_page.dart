@@ -310,7 +310,8 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   }
 
   void _pointerDown(PointerDownEvent event) {
-    if (_session.locked) return;
+    // 推荐刷剧流禁用双指缩放等手势，只保留外层切剧与单击播放/暂停。
+    if (_session.locked || widget.feedMode) return;
     _pointers[event.pointer] = event.position;
     if (_pointers.length != 2) return;
     if (_holding) _pressEnd();
@@ -598,7 +599,8 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             SwipeControls(
               key: const ValueKey('gestures'),
               session: session,
-              enabled: !_pinching && !_session.locked,
+              // 推荐刷剧流：禁用切集/亮度/音量/快进手势，只保留外层 PageView 上下切剧。
+              enabled: !widget.feedMode && !_pinching && !_session.locked,
               levels: _session.store.playbackPreferences.swipeLevels,
               episodes: true,
               child: LayoutBuilder(
@@ -607,12 +609,15 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                   onTap: _pinching || _session.locked
                       ? null
                       : session.togglePlayback,
-                  onLongPressStart: _pinching || _session.locked
+                  onLongPressStart: widget.feedMode || _pinching || _session.locked
                       ? null
                       : (details) => _pressStart(details, constraints.maxWidth),
-                  onLongPressMoveUpdate: _session.locked ? null : _pressMove,
-                  onLongPressEnd: _session.locked ? null : (_) => _pressEnd(),
-                  onLongPressCancel: _session.locked ? null : _pressEnd,
+                  onLongPressMoveUpdate:
+                      widget.feedMode || _session.locked ? null : _pressMove,
+                  onLongPressEnd:
+                      widget.feedMode || _session.locked ? null : (_) => _pressEnd(),
+                  onLongPressCancel:
+                      widget.feedMode || _session.locked ? null : _pressEnd,
                 ),
               ),
             ),
@@ -645,47 +650,22 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         IgnorePointer(
           child: Align(
             alignment: Alignment.bottomCenter,
-            child: _Shade(height: 260, top: false),
+            child: _Shade(height: 320, top: false),
           ),
         ),
-        // 顶部标题：剧名 + 第几集。
-        Positioned(
-          left: live.left + 16,
-          right: right + 72,
-          top: live.top + 10,
-          child: _chrome(
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  tr('推荐'),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  tr('官方免费短剧 · 上滑换剧'),
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
-                ),
-              ],
-            ),
-          ),
-        ),
+        // 顶部「推荐 · 上滑换剧」由 RecommendPage 的统一顶栏提供，
+        // 这里不再重复渲染，避免加载中/播放时出现两份。
         // 右侧竖排按钮。
         Positioned(
           right: right + 10,
-          bottom: bottom + 150,
+          bottom: bottom + 200,
           child: _chrome(_feedActionRail(drama)),
         ),
-        // 底部剧集信息。
+        // 底部剧集信息。dock 高约 62 + 底部间距，抬到其上避免遮挡。
         Positioned(
           left: live.left + 16,
           right: right + 76,
-          bottom: bottom + 14,
+          bottom: bottom + 92,
           child: _chrome(_feedInfo(drama, count)),
         ),
       ],
@@ -855,6 +835,9 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             overflow: TextOverflow.ellipsis,
           ),
         ],
+        // 简介下方的可拖动进度条（支持 seek），随底部信息一起上移不被遮挡。
+        const SizedBox(height: 8),
+        _progressBar(context),
       ],
     );
   }
