@@ -167,8 +167,12 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) =>
-      _session.setForeground(playerVisible(state));
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final visible = playerVisible(state);
+    // 锁屏状态下切到后台：自动解锁，回到前台可直接操作。
+    if (!visible && _session.locked) _session.setLocked(false);
+    _session.setForeground(visible);
+  }
 
   void _bind() {
     final player = _session.player;
