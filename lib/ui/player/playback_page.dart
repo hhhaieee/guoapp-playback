@@ -341,6 +341,10 @@ class _PlaybackPageState extends State<PlaybackPage> {
     });
     recommendFullscreen.value = true;
     unawaited(_session.beginHistoryRecording());
+    // 全屏态等同常规点播：本剧下一集尽早预开、长视频缓冲给本剧。
+    // 推荐流的「下一剧」预热缓存由 RecommendPage 独立持有，不受影响，
+    // 退出全屏后继续丝滑刷剧。
+    _session.setFeedMode(false);
     unawaited(
       AppDevice.setPlayerOrientation(
         wide ? PlayerOrientation.lockedLandscape : PlayerOrientation.lockedPortrait,
@@ -355,6 +359,8 @@ class _PlaybackPageState extends State<PlaybackPage> {
     if (!_feedFullscreen) return;
     setState(() => _feedFullscreen = false);
     recommendFullscreen.value = false;
+    // 回到刷剧流：预开策略恢复「优先下一剧、本剧过半才预开」。
+    _session.setFeedMode(true);
     unawaited(AppDevice.setPlayerOrientation(PlayerOrientation.portrait));
     // 回到刷剧流恢复「不自动画中画」，即时同步给 PiP。
     _sync();

@@ -68,11 +68,23 @@ class DramaFeed extends ChangeNotifier {
     _notify();
   }
 
+  /// `context canceled` 是切 tab / 换源 / 冷启动并发时主动取消旧请求产生的
+  /// 内部信号，不是真实的加载失败。把它当成错误会偶发「暂时无法加载
+  /// context canceled」并卡住、必须手动点重试。这里静默重试一次：重试会
+  /// 递增 generation，拿到新的请求序号，不会再撞上 native 的陈旧请求保护。
+  static const _cancelRetries = 1;
+  static bool _isCancellation(Object error) {
+    final text = error.toString().toLowerCase();
+    return text.contains('context canceled') ||
+        text.contains('context cancelled');
+  }
+
   Future<void> _fetch(
     int generation, {
     required int page,
     required bool force,
     required bool more,
+    int retries = 0,
   }) async {
     try {
       final result = await load(page, force);
@@ -80,6 +92,17 @@ class DramaFeed extends ChangeNotifier {
       _accept(result, more: more, requested: page);
     } catch (error) {
       if (generation != _generation) return;
+      if (_isCancellation(error) && retries < _cancelRetries) {
+        // 静默重试：保持 loading 态，不写 error，避免闪现错误页。
+        await _fetch(
+          generation,
+          page: page,
+          force: force,
+          more: more,
+          retries: retries + 1,
+        );
+        return;
+      }
       _error = error.toString();
     }
     _loading = _loadingMore = false;

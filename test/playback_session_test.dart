@@ -526,6 +526,40 @@ void main() {
     },
   );
 
+  test(
+    'fullscreen switches preload back to the current drama, feed mode keeps the next-drama cache',
+    () async {
+      final repository = _PlaybackRepository();
+      final store = await openStore();
+      final standby = FakePlayer();
+      final (session, player) = await _open(
+        repository,
+        store,
+        standby: standby,
+        feedMode: true,
+      );
+
+      // 刷剧态：进度未过半（39/80），即使接近结尾（剩 41s）也被过半门槛挡住。
+      player.state = player.state.copyWith(buffer: _seconds(75));
+      player.progress(_seconds(39), duration: _seconds(80));
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      await pumpEventQueue();
+      expect(repository.preloaded, isEmpty);
+
+      // 进入全屏：切回常规点播策略，接近结尾（剩 41s≤45s）即预开本剧下一集。
+      session.setFeedMode(false);
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      await pumpEventQueue();
+      expect(repository.preloaded, contains(2));
+      expect(session.standbyIndex, 1);
+
+      // 退出全屏：恢复刷剧态门槛，后续集数不再因刷剧态提前追加。
+      repository.preloaded.clear();
+      session.setFeedMode(true);
+      expect(session.feedMode, isTrue);
+    },
+  );
+
   test('feed mode consumes a seeded plan without resolving again', () async {
     final repository = _PlaybackRepository();
     final store = await openStore();

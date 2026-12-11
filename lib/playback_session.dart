@@ -297,7 +297,22 @@ class PlaybackSession extends ChangeNotifier {
 
   /// 推荐沉浸刷剧模式：预开/长视频缓冲策略改为「优先预开下一剧，
   /// 本剧下一集只在进度过半后追加」，常规点播保持原样。
-  final bool feedMode;
+  /// 注意这只是「预开策略」开关：进入全屏时由 setFeedMode(false) 临时切回
+  /// 常规点播策略（本剧下一集尽早预开、长视频缓冲给本剧），退出全屏恢复；
+  /// 手势 / UI 的 feedMode 是 PlaybackPage / PortraitPlayerPage 上的独立字段。
+  bool feedMode;
+
+  /// 推荐沉浸刷剧进出全屏时切换预开策略：
+  /// - 刷剧态 feedMode=true：本剧下一集过半才预开，资源优先给下一剧预热；
+  /// - 全屏态 feedMode=false：等同常规点播，本剧下一集尽早预开、长视频缓冲给本剧。
+  ///
+  /// 只改动本 session 的预开门槛，不触碰推荐流的「下一剧」预热缓存
+  /// （那部分由 RecommendPage 独立持有），因此退出全屏后仍能丝滑刷剧。
+  void setFeedMode(bool value) {
+    if (_closed || feedMode == value) return;
+    feedMode = value;
+    _syncPreload();
+  }
 
   /// 由推荐流预热好的首集播放计划，构造时种入 preloader 供首播直接命中。
   final PlaybackPlan? seedPlan;

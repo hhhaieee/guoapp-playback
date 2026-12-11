@@ -141,4 +141,71 @@ void main() {
     expect(feed.error, isEmpty);
     expect(feed.items, [a]);
   });
+
+  test('context canceled retries silently instead of showing an error', () async {
+    var attempts = 0;
+    final feed = feedOf(
+      DramaFeed(
+        load: (page, force) async {
+          attempts++;
+          if (attempts == 1) throw StateError('context canceled');
+          return CatalogPage([a]);
+        },
+      ),
+    );
+    await feed.reload();
+    expect(attempts, 2);
+    expect(feed.error, isEmpty);
+    expect(feed.items, [a]);
+    expect(feed.loading, isFalse);
+  });
+
+  test('a cancelled load more also retries once', () async {
+    var attempts = 0;
+    final feed = feedOf(
+      DramaFeed(
+        load: (page, force) async {
+          if (page == 1) return CatalogPage([a], hasMore: true);
+          attempts++;
+          if (attempts == 1) throw StateError('context canceled');
+          return CatalogPage([b], page: 2);
+        },
+      ),
+    );
+    await feed.reload();
+    await feed.loadMore();
+    expect(attempts, 2);
+    expect(feed.error, isEmpty);
+    expect(feed.items, [a, b]);
+  });
+
+  test('repeated cancellation stops after the retry limit', () async {
+    var attempts = 0;
+    final feed = feedOf(
+      DramaFeed(
+        load: (page, force) async {
+          attempts++;
+          throw StateError('context canceled');
+        },
+      ),
+    );
+    await feed.reload();
+    expect(attempts, 2);
+    expect(feed.error, contains('context canceled'));
+  });
+
+  test('an ordinary failure is not treated as a cancellation', () async {
+    var attempts = 0;
+    final feed = feedOf(
+      DramaFeed(
+        load: (page, force) async {
+          attempts++;
+          throw StateError('网络错误');
+        },
+      ),
+    );
+    await feed.reload();
+    expect(attempts, 1);
+    expect(feed.error, contains('网络错误'));
+  });
 }
