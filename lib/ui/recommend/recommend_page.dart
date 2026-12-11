@@ -78,11 +78,23 @@ class _RecommendPageState extends State<RecommendPage> {
     ];
     _sources = _allSources;
     if (_sources.isNotEmpty) {
-      // 默认优先选中支持推荐的源，其次第一个可用源。
-      final preferred = _sources.firstWhere(
-        (s) => s.recommends,
-        orElse: () => _sources.first,
-      );
+      // 优先恢复上次在刷剧流选的源（仍在可用列表里才恢复），
+      // 否则默认优先选中支持推荐的源，再退到第一个可用源。
+      final remembered = widget.store.recommendSource;
+      SourceSite? restored;
+      if (remembered.isNotEmpty) {
+        for (final site in _sources) {
+          if (site.id == remembered) {
+            restored = site;
+            break;
+          }
+        }
+      }
+      final preferred = restored ??
+          _sources.firstWhere(
+            (s) => s.recommends,
+            orElse: () => _sources.first,
+          );
       _sourceId = preferred.id;
     }
     unawaited(_load());
@@ -164,6 +176,8 @@ class _RecommendPageState extends State<RecommendPage> {
 
   void _selectSource(String id) {
     if (id == _sourceId) return;
+    // 记住刷剧流选择的站源，重启 app 后仍然沿用（与常规播放器 source 分开）。
+    unawaited(widget.store.setRecommendSource(id));
     setState(() {
       _sourceId = id;
       _items = const [];
@@ -437,13 +451,19 @@ class _FeedCellState extends State<_FeedCell> {
               warning: detail.warning,
               seasons: seasons,
             );
+      // 推荐刷剧流同样 honoring「预开下一集」偏好：播放后段提前备好下一集，
+      // 切集更跟手。长视频预缓冲由 core_bridge 在 resolve/preload 时按全局
+      // prebufferSize 统一注入，刷剧流自动生效，无需在此单独处理。
+      final preopen = widget.store.playbackPreferences.preopens(
+        television: AppScope.of(context).television,
+      );
       final handle = PlaybackHandle(
         repository: repo,
         store: widget.store,
         detail: detailWithSeasons,
         index: 0,
         autoplay: true,
-        preopen: false,
+        preopen: preopen,
         // 推荐刷剧流刷过的剧不写入观看历史。
         recordHistory: false,
       );

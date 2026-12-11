@@ -588,6 +588,13 @@ class LocalStore extends ChangeNotifier {
   /// 是否在底部胶囊显示「推荐」入口（外观 → 显示推荐入口）。
   bool get showRecommendTab => _flag('showRecommendTab', true);
 
+  /// 推荐沉浸式刷剧流上次选择的站源；与常规播放器的 source 分开存储，
+  /// 避免刷剧流切源影响首页/搜索/详情的默认站源。
+  String get recommendSource {
+    final value = _settings['recommendSource'];
+    return value is String && value.isNotEmpty ? value : '';
+  }
+
   /// 聚合搜索：一次搜索所有可用站源并汇总结果。
   bool get aggregateSearch => _flag('aggregateSearch', false);
 
@@ -837,6 +844,8 @@ class LocalStore extends ChangeNotifier {
   Future<void> setHistoryTab(bool value) => _setting('historyTab', value);
   Future<void> setShowRecommendTab(bool value) =>
       _setting('showRecommendTab', value);
+  Future<void> setRecommendSource(String value) =>
+      _setting('recommendSource', value);
   Future<void> setAggregateSearch(bool value) =>
       _setting('aggregateSearch', value);
   Future<void> setAggregateAdult(bool value) =>

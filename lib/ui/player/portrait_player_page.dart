@@ -824,10 +824,11 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             const Icon(Icons.play_circle_outline, size: 15, color: Colors.white),
             const SizedBox(width: 4),
             Text(
-              tr('第 {0} 集 · 共 {1} 集', [
-                session.episode.label,
-                count,
-              ]),
+              // 用 number 而非 label：label 本身已是「第 N 集」，直接套进
+              // 「第 {0} 集」会变成「第 第 1 集 集」。命名分集退回用 label。
+              session.episode.named
+                  ? tr('{0} · 共 {1} 集', [session.episode.label, count])
+                  : tr('第 {0} 集 · 共 {1} 集', [session.episode.number, count]),
               style: const TextStyle(color: Colors.white, fontSize: 13),
             ),
           ],

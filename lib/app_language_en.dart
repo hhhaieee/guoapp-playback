@@ -493,6 +493,7 @@ const englishTexts = <String, String>{
   '换一个分类看看': 'Try another category',
   '继续观看': 'Continue watching',
   '看到第 {0} 集 · 共 {1} 集': 'Watched to ep. {0} · {1} episodes',
+  '{0} · 共 {1} 集': '{0} · {1} episodes',
   '看到第 {0} 集': 'Watched to ep. {0}',
   '继续第 {0} 集': 'Continue ep. {0}',
   '今日推荐': 'Today\'s pick',

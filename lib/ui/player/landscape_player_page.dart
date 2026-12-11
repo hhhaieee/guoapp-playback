@@ -379,6 +379,10 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       _exit();
     } else if (_selecting) {
       _select(false);
+    } else if (widget.onExit != null) {
+      // 推荐刷剧流：退出全屏后落入的「视频在上+简介选集」态也在 onExit 作用域内，
+      // 此时按返回应回到沉浸式刷剧流，而不是 pop 一个并不存在的路由（返回无效）。
+      _exit();
     }
   }
 
@@ -461,7 +465,13 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       controller: _inputs,
       repeatSeek: false,
       child: PopScope(
-        canPop: !full && !_selecting && _panel == null && !_session.locked,
+        // 推荐刷剧流全屏态（含退出全屏后的「视频在上+简介选集」态）自行处理返回，
+        // 不能让系统 back 直接 pop 掉外层路由——那在刷剧流里表现为「返回无效」。
+        canPop: widget.onExit == null &&
+            !full &&
+            !_selecting &&
+            _panel == null &&
+            !_session.locked,
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) _back(full);
         },
@@ -737,7 +747,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               _icon(
                 Icons.arrow_back_rounded,
                 tr('返回'),
-                () => unawaited(Navigator.maybePop(context)),
+                widget.onExit != null
+                    ? _exit
+                    : () => unawaited(Navigator.maybePop(context)),
               ),
               if (PlayerHomeButton.available(context))
                 const PlayerHomeButton(size: 44),
