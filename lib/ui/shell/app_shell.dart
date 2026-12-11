@@ -365,7 +365,6 @@ class AppShellState extends State<AppShell> {
       store: widget.store,
       entryFocus: _followEntry,
       onExitUp: _tabFocus[AppTab.find.index].requestFocus,
-      adultOnly: false,
       onOpenSearch: () => _openSearch(),
     ),
     AppTab.follow => FollowPage(

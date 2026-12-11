@@ -8,7 +8,6 @@ import '../../download_overview.dart';
 import '../../local_store.dart';
 import '../app_scope.dart';
 import '../downloads/downloads_page.dart';
-import '../find/find_page.dart';
 import '../modules/modules_page.dart';
 import '../settings/settings_page.dart';
 import '../settings/settings_sections.dart';
@@ -62,16 +61,6 @@ class MinePage extends StatelessWidget {
   void _openModules(BuildContext context) =>
       openPage<void>(context, (_) => ModulesPage(store: store));
 
-  void _openNight(BuildContext context) => openPage<void>(
-    context,
-    (_) => FindPage(
-      store: store,
-      entryFocus: entryFocus,
-      onExitUp: onExitUp,
-      adultOnly: true,
-    ),
-  );
-
   Future<void> _openGroup(BuildContext context, SettingsGroup group) =>
       openSettingsGroup(context, store, group);
 
@@ -79,16 +68,6 @@ class MinePage extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     spacing: 12,
     children: [
-      if (!store.adultLocked)
-        GroupCard(
-          children: [
-            SettingsTile(
-              icon: Icons.nightlight_round,
-              title: '夜剧',
-              onTap: () => _openNight(context),
-            ),
-          ],
-        ),
       GroupCard(
         children: [
           for (final group in const [
