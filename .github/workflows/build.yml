@@ -97,6 +97,11 @@ jobs:
       - *setup-flutter
       - name: Check Xcode and CocoaPods
         shell: bash
+        # brew 自动更新在网络差时会长时间卡住（曾连续两次卡死整场构建）。
+        # 关闭自动更新，并给这一步单独超时，避免拖到 job 的 120 分钟才发现。
+        timeout-minutes: 15
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
         run: |
           set -euo pipefail
           xcode-select -p
@@ -106,7 +111,14 @@ jobs:
           if ! command -v pod >/dev/null 2>&1; then
             brew install cocoapods
           fi
-          brew install meson ninja cmake pkgconf
+          # 仅安装缺失的工具，避免每次都调用 brew（减少网络等待/卡死概率）。
+          missing=()
+          for tool in meson ninja cmake pkgconf; do
+            command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
+          done
+          if [ ${#missing[@]} -gt 0 ]; then
+            brew install "${missing[@]}"
+          fi
           pod --version
           go version
           flutter --version
