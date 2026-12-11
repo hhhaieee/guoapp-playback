@@ -97,9 +97,11 @@ jobs:
       - *setup-flutter
       - name: Check Xcode and CocoaPods
         shell: bash
-        # brew 自动更新在网络差时会长时间卡住（曾连续两次卡死整场构建）。
-        # 关闭自动更新，并给这一步单独超时，避免拖到 job 的 120 分钟才发现。
-        timeout-minutes: 15
+        # macos-15-intel 上 Homebrew 已停止提供 bottle，brew install meson 会把
+        # openssl/cmake/python 等依赖从源码编译，曾连续卡死整场构建。
+        # 改用 pip 装 meson/ninja/cmake（有预编译 wheel，秒装），pkgconf 用
+        # 系统自带的 pkg-config 顶替，全程不调用 brew 装这些工具。
+        timeout-minutes: 20
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
         run: |
@@ -111,14 +113,30 @@ jobs:
           if ! command -v pod >/dev/null 2>&1; then
             brew install cocoapods
           fi
-          # 仅安装缺失的工具，避免每次都调用 brew（减少网络等待/卡死概率）。
-          missing=()
-          for tool in meson ninja cmake pkgconf; do
-            command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
+          # meson/ninja/cmake 优先用已有的；缺失的用 pip 补（wheel 秒装，不走 brew）。
+          pip_missing=()
+          for tool in meson ninja cmake; do
+            command -v "$tool" >/dev/null 2>&1 || pip_missing+=("$tool")
           done
-          if [ ${#missing[@]} -gt 0 ]; then
-            brew install "${missing[@]}"
+          if [ ${#pip_missing[@]} -gt 0 ]; then
+            python3 -m pip install --quiet "${pip_missing[@]}"
           fi
+          # libmpv 构建脚本要的是 pkgconf 命令；用系统 pkg-config 顶替（命令行兼容）。
+          if ! command -v pkgconf >/dev/null 2>&1; then
+            PKG_CONFIG_BIN="$(command -v pkg-config || true)"
+            if [ -z "$PKG_CONFIG_BIN" ]; then
+              brew install pkgconf
+            else
+              mkdir -p "$RUNNER_TEMP/bin"
+              ln -sf "$PKG_CONFIG_BIN" "$RUNNER_TEMP/bin/pkgconf"
+              echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+              export PATH="$RUNNER_TEMP/bin:$PATH"
+            fi
+          fi
+          meson --version
+          ninja --version
+          cmake --version
+          pkgconf --version
           pod --version
           go version
           flutter --version
