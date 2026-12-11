@@ -44,6 +44,7 @@ class PortraitPlayerPage extends StatefulWidget {
     required this.store,
     required this.handle,
     this.onFullscreen,
+    this.onExit,
     this.onShortcutFullscreen,
     this.onMiniWindow,
     this.feedMode = false,
@@ -51,6 +52,9 @@ class PortraitPlayerPage extends StatefulWidget {
   final LocalStore store;
   final PlaybackHandle handle;
   final VoidCallback? onFullscreen;
+  /// 退出/返回时优先回调（推荐刷剧流的竖屏全屏态用它回到刷剧流）。
+  /// 不传时退回默认的 Navigator.maybePop。
+  final VoidCallback? onExit;
   final VoidCallback? onShortcutFullscreen;
   final VoidCallback? onMiniWindow;
   /// 推荐刷剧流内嵌：禁用内部切集滑动，上滑手势交给外层换剧 PageView。
@@ -485,9 +489,11 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           controller: _inputs,
           repeatSeek: false,
           child: PopScope(
-            canPop: !_session.locked,
+            // 推荐刷剧流的竖屏全屏态（onExit 非空）自行处理返回，不能让系统
+            // back 直接 pop 掉外层路由——那在刷剧流里会表现为「返回无效」。
+            canPop: widget.onExit == null && !_session.locked,
             onPopInvokedWithResult: (didPop, _) {
-              if (!didPop) _say(tr('已锁定，点屏幕显示锁图标'));
+              if (!didPop) _back();
             },
             child: Scaffold(
               backgroundColor: Colors.black,
@@ -1160,6 +1166,21 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     );
   }
 
+  /// 返回：推荐刷剧流的竖屏全屏态由 onExit 负责回到刷剧流，
+  /// 其余场景沿用默认 Navigator.maybePop。锁定时不退出。
+  void _back() {
+    if (_session.locked) {
+      _say(tr('已锁定，点屏幕显示锁图标'));
+      return;
+    }
+    final onExit = widget.onExit;
+    if (onExit != null) {
+      onExit();
+      return;
+    }
+    unawaited(Navigator.maybePop(context));
+  }
+
   Widget _header() {
     final session = _session;
     const shadow = [Shadow(color: Color(0x66000000), blurRadius: 2)];
@@ -1167,7 +1188,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
       spacing: 2,
       children: [
         IconButton(
-          onPressed: () => unawaited(Navigator.maybePop(context)),
+          onPressed: _back,
           icon: const Icon(Icons.arrow_back_rounded),
           color: Colors.white,
           tooltip: tr('返回'),

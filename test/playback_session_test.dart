@@ -73,6 +73,7 @@ Future<(PlaybackSession, FakePlayer)> _open(
   FakePlayer? standby,
   bool autoplay = true,
   bool feedMode = false,
+  bool recordHistory = true,
   PlaybackPlan? seedPlan,
 }) async {
   final player = FakePlayer();
@@ -86,6 +87,7 @@ Future<(PlaybackSession, FakePlayer)> _open(
     position: position,
     autoplay: autoplay,
     feedMode: feedMode,
+    recordHistory: recordHistory,
     seedPlan: seedPlan,
   );
   addTearDown(() {
@@ -544,6 +546,44 @@ void main() {
     // 首播直接命中预热计划，不应再触发一次 resolve。
     expect(repository.resolved, isEmpty);
     expect(repository.released, isNot(contains('seeded-session')));
+  });
+
+  test('feed browsing records no history until fullscreen begins', () async {
+    final repository = _PlaybackRepository();
+    final store = await openStore();
+    final (session, player) = await _open(
+      repository,
+      store,
+      feedMode: true,
+      recordHistory: false,
+    );
+
+    player.progress(_seconds(30), duration: _seconds(100));
+    await session.saveProgress();
+    // 沉浸刷剧态不写历史，即使播放了很久。
+    expect(store.watched(_show.id), isNull);
+
+    // 点进全屏：立即纳入历史（进度为 0 也会落一条）。
+    await session.beginHistoryRecording();
+    expect(session.recordHistory, isTrue);
+    expect(store.watched(_show.id), isNotNull);
+    expect(store.watched(_show.id)!.position, 30);
+  });
+
+  test('beginning history at zero still records the drama', () async {
+    final repository = _PlaybackRepository();
+    final store = await openStore();
+    final (session, _) = await _open(
+      repository,
+      store,
+      feedMode: true,
+      recordHistory: false,
+    );
+
+    // 刚点进全屏、进度还为 0：也要在历史里出现这部剧。
+    await session.beginHistoryRecording();
+    expect(store.watched(_show.id), isNotNull);
+    expect(store.watched(_show.id)!.position, 0);
   });
 
   test('a paused preopen does not open the next episode', () async {

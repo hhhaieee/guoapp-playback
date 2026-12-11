@@ -291,8 +291,9 @@ class PlaybackSession extends ChangeNotifier {
 
   final AppRepository repository;
   final LocalStore store;
-  /// 是否把观看进度写入历史。推荐刷剧流为 false：刷过的剧不进历史。
-  final bool recordHistory;
+  /// 是否把观看进度写入历史。推荐刷剧流初始为 false：刷过的剧不进历史；
+  /// 点进全屏后由 beginHistoryRecording 打开，此后进度写入历史。
+  bool recordHistory;
 
   /// 推荐沉浸刷剧模式：预开/长视频缓冲策略改为「优先预开下一剧，
   /// 本剧下一集只在进度过半后追加」，常规点播保持原样。
@@ -1999,6 +2000,34 @@ class PlaybackSession extends ChangeNotifier {
             .catchError((Object _) {}),
       );
     }
+  }
+
+  /// 推荐沉浸刷剧点进全屏后调用：把当前剧纳入观看历史。
+  /// 刷剧态默认不记历史；点全屏代表用户开始「认真看」这部剧，
+  /// 打开历史记录并立即落一条（即使进度为 0），后续照常随播放更新。
+  Future<void> beginHistoryRecording() async {
+    if (recordHistory) return;
+    recordHistory = true;
+    if (_openedIndex >= 0 && store.profileEpoch == _epoch) {
+      final position = player.state.position.inMilliseconds / 1000;
+      final duration = player.state.duration.inMilliseconds / 1000;
+      final entry = WatchEntry(
+        drama: repository.catalogUpdates.current(detail.drama),
+        episode: detail.episodes[_openedIndex].number,
+        position: position < 0 ? 0 : position,
+        duration: duration,
+        updatedAt: DateTime.now(),
+      );
+      try {
+        await store.saveWatch(entry, quiet: true);
+        _savedProgressKey = '${detail.drama.id}:$_openedIndex:$position:$duration';
+        _savedQuietly = true;
+        _saveWarning = null;
+      } catch (_) {
+        _saveWarning = tr('观看进度尚未保存，请检查存储空间后重试。');
+      }
+    }
+    _notify();
   }
 
   Future<void> saveProgress({bool quiet = false}) async {

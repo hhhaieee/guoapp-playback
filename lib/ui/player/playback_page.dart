@@ -40,8 +40,11 @@ class PlaybackPage extends StatefulWidget {
 class _PlaybackPageState extends State<PlaybackPage> {
   final _padFullscreen = ValueNotifier(false);
   bool _windowFullscreen = false;
-  /// 推荐流点全屏后临时置 true，脱离刷剧 UI 走标准横屏播放器；退出时复位。
+  /// 推荐流点全屏后临时置 true，脱离刷剧 UI 走标准播放器；退出时复位。
   bool _feedFullscreen = false;
+  /// 进入全屏那一刻锁定的方向：横屏资源走横屏播放器，竖屏资源走竖屏播放器。
+  /// 用快照避免全屏期间宽高比变化导致播放器来回切换。
+  bool _feedFullscreenWide = false;
   final _pageScope = FocusScopeNode(debugLabel: 'playbackPage');
   final _pip = PictureInPicture.instance;
   late bool _wideVideo = _measure();
@@ -324,13 +327,22 @@ class _PlaybackPageState extends State<PlaybackPage> {
     );
   }
 
-  /// 推荐流里点全屏：脱离刷剧 UI，走标准横屏播放器。
+  /// 推荐流里点全屏：按资源方向进入对应的常规播放器。
+  /// 横屏资源→标准横屏播放器，竖屏资源→常规竖屏播放器，两者都锁相应方向。
+  /// 同时把当前剧纳入观看历史：点进全屏视为开始「认真看」这部剧。
   void _enterFeedFullscreen() {
     if (_feedFullscreen) return;
-    setState(() => _feedFullscreen = true);
+    final wide = _wideVideo;
+    setState(() {
+      _feedFullscreen = true;
+      _feedFullscreenWide = wide;
+    });
     recommendFullscreen.value = true;
+    unawaited(_session.beginHistoryRecording());
     unawaited(
-      AppDevice.setPlayerOrientation(PlayerOrientation.lockedLandscape),
+      AppDevice.setPlayerOrientation(
+        wide ? PlayerOrientation.lockedLandscape : PlayerOrientation.lockedPortrait,
+      ),
     );
   }
 
@@ -343,19 +355,31 @@ class _PlaybackPageState extends State<PlaybackPage> {
   }
 
   Widget _page(BuildContext context) {
-    // 推荐流的全屏态：直接渲染标准横屏播放器，不套推荐竖排按钮 / 底部信息。
+    // 推荐流的全屏态：脱离刷剧 UI，按资源方向进入对应的常规播放器。
+    // 横屏资源→标准横屏播放器；竖屏资源→常规竖屏播放器。两者返回都回刷剧流。
     if (widget.feedMode && _feedFullscreen) {
-      return LandscapePlayerPage(
+      final mini = _pip.available && (!Platform.isIOS || !_audio)
+          ? () => unawaited(_enterMini())
+          : null;
+      if (_feedFullscreenWide) {
+        return LandscapePlayerPage(
+          store: widget.store,
+          handle: widget.handle,
+          followSensor: false,
+          onFullscreen: _exitFeedFullscreen,
+          // 退出全屏箭头/系统返回键都回到推荐刷剧流。
+          onExit: _exitFeedFullscreen,
+          onMiniWindow: mini,
+        );
+      }
+      // 竖屏资源：常规竖屏播放器（带标题 / 选集 / 详情 / 设置）。
+      // 传入 onExit，退出/返回一律回到刷剧流，与横屏全屏一致。
+      return PortraitPlayerPage(
         store: widget.store,
         handle: widget.handle,
-        followSensor: false,
         onFullscreen: _exitFeedFullscreen,
-        // 退出全屏箭头/系统返回键都回到推荐刷剧流，而不是停在标准竖屏播放器。
         onExit: _exitFeedFullscreen,
-        onMiniWindow:
-            _pip.available && (!Platform.isIOS || !_audio)
-                ? () => unawaited(_enterMini())
-                : null,
+        onMiniWindow: mini,
       );
     }
     final form = AppScope.formFactorOf(context);
@@ -421,8 +445,8 @@ class _PlaybackPageState extends State<PlaybackPage> {
       FormFactor.phone => PortraitPlayerPage(
         store: widget.store,
         handle: widget.handle,
-        // 推荐刷剧流：无论竖屏剧还是横屏剧，点全屏一律进入标准播放器，
-        // 不继承推荐竖排按钮 / 底部菜单。
+        // 推荐刷剧流：点全屏脱离刷剧 UI，进入与资源方向一致的常规播放器
+        // （竖屏剧→竖屏播放器，横屏剧→横屏播放器），由 _enterFeedFullscreen 分流。
         onFullscreen: widget.feedMode
             ? _enterFeedFullscreen
             : _wideVideo
