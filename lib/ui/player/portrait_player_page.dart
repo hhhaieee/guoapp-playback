@@ -174,6 +174,16 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     });
   }
 
+  /// 推荐沉浸刷剧的单击：菜单隐藏时先呼出菜单，菜单可见时才切换播放/暂停。
+  /// 常规播放器不受影响（仍走 togglePlayback）。
+  void _feedTap() {
+    if (!_chromeShown) {
+      _wake();
+      return;
+    }
+    _session.togglePlayback();
+  }
+
   bool get _chromeShown =>
       !_session.locked &&
       (!_session.store.playbackPreferences.autoHideControls ||
@@ -608,6 +618,8 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                   behavior: HitTestBehavior.opaque,
                   onTap: _pinching || _session.locked
                       ? null
+                      : widget.feedMode
+                      ? _feedTap
                       : session.togglePlayback,
                   onLongPressStart: widget.feedMode || _pinching || _session.locked
                       ? null
@@ -651,6 +663,35 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           child: Align(
             alignment: Alignment.bottomCenter,
             child: _Shade(height: 320, top: false),
+          ),
+        ),
+        // 暂停时的居中播放图标（与常规播放器同款），仅推荐刷剧流在此渲染。
+        // IgnorePointer 保证点击穿透到下层手势区。
+        Center(
+          child: IgnorePointer(
+            child: AnimatedOpacity(
+              opacity: session.ready && session.paused ? 1 : 0,
+              duration: Motion.of(context, Motion.short),
+              curve: Motion.standard,
+              child: AnimatedScale(
+                scale: session.ready && session.paused ? 1 : .8,
+                duration: Motion.of(context, Motion.short),
+                curve: Motion.enter,
+                child: Container(
+                  width: 72,
+                  height: 72,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: .35),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.play_arrow_rounded,
+                    size: 44,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
         // 顶部「推荐 · 上滑换剧」由 RecommendPage 的统一顶栏提供，

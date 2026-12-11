@@ -47,9 +47,16 @@ class _RecommendPageState extends State<RecommendPage> {
   // 每次强制刷新换一个 seed，保证「点刷新」能重新随机，而不是老顺序。
   int _shuffleSeed = 0;
   // 支持的站源（含可切换）。不支持 recommends 的源会用「全部剧」随机填充。
-  late final List<SourceSite> _allSources;
+  // 不是 late final：模块排序/卸载、站源开关、隐藏片源解锁后都要同步刷新。
+  List<SourceSite> _allSources = const [];
   // 「全部剧」模式的分页游标（catalog 用递增 page，与推荐接口的 more 不同）。
   int _catalogPage = 1;
+
+  /// 实时从 store 读取当前可用站源：已按模块排序排列，且已排除隐藏/锁定/关闭的源。
+  List<SourceSite> get _freshSources => [
+    for (final site in widget.store.sources)
+      if (site.available) site,
+  ];
 
   bool get _currentRecommends {
     if (_sourceId.isEmpty) return false;
@@ -58,6 +65,7 @@ class _RecommendPageState extends State<RecommendPage> {
     }
     return false;
   }
+
   bool _pageActive = true;
   bool _fullscreen = false;
 
@@ -70,12 +78,11 @@ class _RecommendPageState extends State<RecommendPage> {
     recommendFullscreen.addListener(_onFullscreenChanged);
     // 初始 seed 用时间戳，保证每次进推荐页顺序都不同。
     _shuffleSeed = DateTime.now().microsecondsSinceEpoch;
+    // 模块排序/卸载、站源开关、隐藏片源解锁都会 notify store，监听后同步刷新选源。
+    widget.store.addListener(_onSourcesChanged);
     // 可切换站源：所有可用源都列出；支持 recommends 的走推荐，
     // 不支持的走「全部剧」并随机洗牌。
-    _allSources = [
-      for (final site in widget.store.sources)
-        if (site.available) site,
-    ];
+    _allSources = _freshSources;
     _sources = _allSources;
     if (_sources.isNotEmpty) {
       // 优先恢复上次在刷剧流选的源（仍在可用列表里才恢复），
@@ -90,7 +97,8 @@ class _RecommendPageState extends State<RecommendPage> {
           }
         }
       }
-      final preferred = restored ??
+      final preferred =
+          restored ??
           _sources.firstWhere(
             (s) => s.recommends,
             orElse: () => _sources.first,
@@ -105,6 +113,61 @@ class _RecommendPageState extends State<RecommendPage> {
     setState(() => _pageActive = recommendActive.value);
   }
 
+  /// store 变化（模块排序/卸载、站源开关、隐藏片源解锁）时刷新选源列表。
+  /// 只有站源 id 列表或顺序真的变了才重建，避免无关设置变更触发重载。
+  void _onSourcesChanged() {
+    if (!mounted) return;
+    final fresh = _freshSources;
+    final before = _allSources.map((s) => s.id).toList();
+    final after = fresh.map((s) => s.id).toList();
+    if (before.length == after.length && _sameIds(before, after)) {
+      return;
+    }
+    // 当前源若被卸载/隐藏，回退到记忆源（仍可用）或第一个推荐源/第一个源。
+    String next = _sourceId;
+    if (!after.contains(next)) {
+      final remembered = widget.store.recommendSource;
+      SourceSite? fallback;
+      if (after.contains(remembered)) {
+        fallback = fresh.firstWhere((s) => s.id == remembered);
+      }
+      fallback ??= fresh.firstWhere(
+        (s) => s.recommends,
+        orElse: () => fresh.isNotEmpty ? fresh.first : _fallbackSite,
+      );
+      next = fallback.id;
+    }
+    final sourceGone = next != _sourceId;
+    setState(() {
+      _sources = fresh;
+      _allSources = fresh;
+      _sourceId = next;
+      if (sourceGone) {
+        _items = const [];
+        _hasMore = true;
+        _error = null;
+        _current = 0;
+        _catalogPage = 1;
+        _shuffleSeed = DateTime.now().microsecondsSinceEpoch;
+      }
+    });
+    // 必须在 setState 之后写回：setRecommendSource 会同步 notify，
+    // 若在此之前调用，_allSources/_sourceId 还是旧值会导致本回调递归。
+    if (sourceGone) {
+      if (next.isNotEmpty) unawaited(widget.store.setRecommendSource(next));
+      unawaited(_load());
+    }
+  }
+
+  static bool _sameIds(List<String> a, List<String> b) {
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  static const _fallbackSite = SourceSite('', '', '');
+
   void _onFullscreenChanged() {
     if (!mounted || _fullscreen == recommendFullscreen.value) return;
     setState(() => _fullscreen = recommendFullscreen.value);
@@ -115,6 +178,7 @@ class _RecommendPageState extends State<RecommendPage> {
     _generation++;
     recommendActive.removeListener(_onActiveChanged);
     recommendFullscreen.removeListener(_onFullscreenChanged);
+    widget.store.removeListener(_onSourcesChanged);
     _pages.dispose();
     super.dispose();
   }
@@ -197,11 +261,7 @@ class _RecommendPageState extends State<RecommendPage> {
       context: context,
       title: tr('选择站源'),
       options: [
-        for (final site in _allSources)
-          ChoiceOption(
-            site.id,
-            site.recommends ? site.name : '${site.name}（全部·随机）',
-          ),
+        for (final site in _allSources) ChoiceOption(site.id, site.name),
       ],
       selected: _sourceId,
       grid: ChoiceGrid.sources,
@@ -260,12 +320,7 @@ class _RecommendPageState extends State<RecommendPage> {
           // 顶部「推荐 · 官方免费短剧 · 上滑换剧」条。
           // 进入标准全屏播放器时隐藏，让全屏画面独占屏幕。
           if (!_fullscreen)
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: _topBar(source),
-            ),
+            Positioned(top: 0, left: 0, right: 0, child: _topBar(source)),
         ],
       ),
     );
@@ -329,10 +384,7 @@ class _RecommendPageState extends State<RecommendPage> {
           Expanded(
             child: Text(
               tr('官方免费短剧 · 上滑换剧'),
-              style: const TextStyle(
-                color: Colors.white70,
-                fontSize: 12,
-              ),
+              style: const TextStyle(color: Colors.white70, fontSize: 12),
               overflow: TextOverflow.ellipsis,
             ),
           ),
@@ -343,12 +395,18 @@ class _RecommendPageState extends State<RecommendPage> {
           ),
           IconButton(
             tooltip: tr('上一部'),
-            icon: const Icon(Icons.keyboard_arrow_up_rounded, color: Colors.white),
+            icon: const Icon(
+              Icons.keyboard_arrow_up_rounded,
+              color: Colors.white,
+            ),
             onPressed: () => _step(-1),
           ),
           IconButton(
             tooltip: tr('下一部'),
-            icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white),
+            icon: const Icon(
+              Icons.keyboard_arrow_down_rounded,
+              color: Colors.white,
+            ),
             onPressed: () => _step(1),
           ),
           if (source != null)
@@ -358,7 +416,10 @@ class _RecommendPageState extends State<RecommendPage> {
                 onTap: _pickSource,
                 borderRadius: BorderRadius.circular(12),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 4,
+                  ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -434,9 +495,9 @@ class _FeedCellState extends State<_FeedCell> {
       // 详情与季列表并发拉取：detail action 不带 seasons，必须单独调 seasons
       // 才能让推荐流的选集面板出现「选季」标签（与正常播放器一致）。
       final detailFuture = repo.detail(widget.drama);
-      final seasonsFuture = repo.seasons(widget.drama).catchError(
-        (Object _) => <DramaSeason>[],
-      );
+      final seasonsFuture = repo
+          .seasons(widget.drama)
+          .catchError((Object _) => <DramaSeason>[]);
       final detail = await detailFuture;
       final seasons = await seasonsFuture;
       if (!mounted || generation != _generation) return;
@@ -495,11 +556,7 @@ class _FeedCellState extends State<_FeedCell> {
   Widget build(BuildContext context) {
     final handle = _handle;
     if (handle != null) {
-      return PlaybackPage(
-        store: widget.store,
-        handle: handle,
-        feedMode: true,
-      );
+      return PlaybackPage(store: widget.store, handle: handle, feedMode: true);
     }
     return _placeholder();
   }
