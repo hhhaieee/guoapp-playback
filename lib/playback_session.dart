@@ -81,6 +81,8 @@ class PlaybackSession extends ChangeNotifier {
     double position = 0,
     bool autoplay = true,
     this.recordHistory = true,
+    this.feedMode = false,
+    this.seedPlan,
   }) : _engaged = autoplay,
        _index = index,
        _epoch = store.profileEpoch {
@@ -93,6 +95,18 @@ class PlaybackSession extends ChangeNotifier {
     unawaited(_player.setVolume(_unmutedVolume));
     _loader = PlaybackLoader(repository);
     _preloader = PlaybackPreloader(repository)..addListener(_prime);
+    // 推荐沉浸刷剧：把上一部剧预热好的首集计划种进 preloader，
+    // play(index) 会直接命中 warmed 路径，滑到这一部时无需再 resolve。
+    final seed = seedPlan;
+    if (seed != null && seed.url.isNotEmpty) {
+      _preloader.seed(
+        detail.drama,
+        detail.episodes[index],
+        seed,
+        quality: _quality,
+        online: false,
+      );
+    }
     danmaku = DanmakuController(repository)
       ..setEnabled(_danmakuEnabled)
       ..setMergeWindow(preferences.danmakuMerge)
@@ -279,6 +293,13 @@ class PlaybackSession extends ChangeNotifier {
   final LocalStore store;
   /// 是否把观看进度写入历史。推荐刷剧流为 false：刷过的剧不进历史。
   final bool recordHistory;
+
+  /// 推荐沉浸刷剧模式：预开/长视频缓冲策略改为「优先预开下一剧，
+  /// 本剧下一集只在进度过半后追加」，常规点播保持原样。
+  final bool feedMode;
+
+  /// 由推荐流预热好的首集播放计划，构造时种入 preloader 供首播直接命中。
+  final PlaybackPlan? seedPlan;
   DramaDetail detail;
   Player _player;
   Player? _standby;
@@ -623,6 +644,14 @@ class PlaybackSession extends ChangeNotifier {
     final duration = state.duration.inMilliseconds;
     final position = state.position.inMilliseconds;
     final ahead = state.buffer.inMilliseconds - position;
+    if (feedMode) {
+      // 推荐沉浸刷剧：过半前把缓冲资源让给「预开下一剧」（推荐流预热器负责），
+      // 本剧下一集的预开/预加载推迟到进度过半之后再追加。
+      if (duration <= 0 || position < duration ~/ 2) {
+        _preloader.pause();
+        return;
+      }
+    }
     if (_standby != null) {
       if (_standbyOpen &&
           DateTime.now().difference(_standbyAt) > const Duration(minutes: 8)) {

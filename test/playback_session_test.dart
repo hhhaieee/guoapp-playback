@@ -72,6 +72,8 @@ Future<(PlaybackSession, FakePlayer)> _open(
   double position = 0,
   FakePlayer? standby,
   bool autoplay = true,
+  bool feedMode = false,
+  PlaybackPlan? seedPlan,
 }) async {
   final player = FakePlayer();
   final session = PlaybackSession(
@@ -83,6 +85,8 @@ Future<(PlaybackSession, FakePlayer)> _open(
     index: index,
     position: position,
     autoplay: autoplay,
+    feedMode: feedMode,
+    seedPlan: seedPlan,
   );
   addTearDown(() {
     if (_closed.add(session)) session.dispose();
@@ -489,6 +493,58 @@ void main() {
       expect(session.standbyIndex, 1);
     },
   );
+
+  test(
+    'feed mode delays the next episode until playback passes halfway',
+    () async {
+      final repository = _PlaybackRepository();
+      final store = await openStore();
+      final standby = FakePlayer();
+      final (session, player) = await _open(
+        repository,
+        store,
+        standby: standby,
+        feedMode: true,
+      );
+
+      // 进度未过半（20/100）：即使缓冲充足也不预开本剧下一集。
+      player.state = player.state.copyWith(buffer: _seconds(90));
+      player.progress(_seconds(20), duration: _seconds(100));
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      await pumpEventQueue();
+      expect(repository.preloaded, isEmpty);
+      expect(session.standbyIndex, -1);
+
+      // 过半（60/100）后才追加本剧下一集的预开。
+      player.progress(_seconds(60), duration: _seconds(100));
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      await pumpEventQueue();
+      expect(repository.preloaded, contains(2));
+      expect(session.standbyIndex, 1);
+    },
+  );
+
+  test('feed mode consumes a seeded plan without resolving again', () async {
+    final repository = _PlaybackRepository();
+    final store = await openStore();
+    final seed = PlaybackPlan(
+      url: 'https://media.test/seeded.m3u8',
+      session: 'seeded-session',
+      quality: 1080,
+    );
+    final (session, player) = await _open(
+      repository,
+      store,
+      seedPlan: seed,
+      feedMode: true,
+    );
+
+    expect(session.ready, isTrue);
+    expect(player.opened.single.uri, 'https://media.test/seeded.m3u8');
+    // 首播直接命中预热计划，不应再触发一次 resolve。
+    expect(repository.resolved, isEmpty);
+    expect(repository.released, isNot(contains('seeded-session')));
+  });
 
   test('a paused preopen does not open the next episode', () async {
     final repository = _PlaybackRepository();

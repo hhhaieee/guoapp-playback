@@ -178,7 +178,9 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   /// 常规播放器不受影响（仍走 togglePlayback）。
   void _feedTap() {
     if (!_chromeShown) {
-      _wake();
+      // 必须包在 setState 里重建：_wake 只把 _idle 置 false，不触发 rebuild，
+      // 否则第一下点屏幕菜单不会显示，第二下才因 _chromeShown 变 true 而暂停。
+      setState(_wake);
       return;
     }
     _session.togglePlayback();

@@ -17,6 +17,83 @@ import '../widgets/choice_panel.dart';
 /// 避免刷剧音频在后台继续播放（IndexedStack 会保活页面，不会自动 dispose）。
 final ValueNotifier<bool> recommendActive = ValueNotifier<bool>(true);
 
+/// 推荐沉浸刷剧的「预开下一剧」缓存：当前剧播放时，提前把下一部剧的详情、
+/// 季列表和首集播放计划准备好，滑到它时直接命中，免去二次网络往返。
+/// 只在本文件（推荐流）内使用，常规点播不受影响。
+class _FeedNextWarmer {
+  _FeedNextWarmer(this._repo);
+
+  final AppRepository _repo;
+  final Map<String, _WarmedDrama> _cache = {};
+
+  Iterable<String> get ids => _cache.keys;
+
+  /// 预热一部剧。已预热/正在预热则跳过；任一环节失败都会安全释放已取得的计划。
+  void warm(Drama drama, {required int quality}) {
+    if (drama.id.isEmpty || _cache.containsKey(drama.id)) return;
+    final entry = _WarmedDrama(drama.id);
+    _cache[drama.id] = entry;
+    final repo = _repo;
+    unawaited(() async {
+      try {
+        final detail = await repo.detail(drama);
+        // 已被移出缓存（滑走/换源/释放）→ 不再继续，避免浪费与悬挂计划。
+        if (!identical(_cache[drama.id], entry) || detail.episodes.isEmpty) {
+          return;
+        }
+        final seasons = await repo
+            .seasons(drama)
+            .catchError((Object _) => <DramaSeason>[]);
+        if (!identical(_cache[drama.id], entry)) return;
+        // preload 走 core 的 prebufferMB 注入：长视频/短剧的预缓冲「同理」生效。
+        final plan = await repo.preload(
+          drama,
+          detail.episodes.first,
+          quality: quality,
+        );
+        final stillWanted = identical(_cache[drama.id], entry);
+        if (!stillWanted || plan == null || plan.url.isEmpty) {
+          if (plan != null) {
+            unawaited(repo.release(plan.session).catchError((Object _) {}));
+          }
+          return;
+        }
+        entry.detail = detail;
+        entry.seasons = seasons;
+        entry.plan = plan;
+      } catch (_) {
+        // 预热失败不影响正常播放：滑到该剧时 _ensure 会走常规加载。
+      }
+    }());
+  }
+
+  /// 取出并移交某剧的预热结果（播放计划所有权转交 session）。
+  _WarmedDrama? take(String id) => _cache.remove(id);
+
+  /// 丢弃不再需要的预热项并释放其播放计划。
+  void release(String id) {
+    final entry = _cache.remove(id);
+    final plan = entry?.plan;
+    if (plan != null) {
+      unawaited(_repo.release(plan.session).catchError((Object _) {}));
+    }
+  }
+
+  void clear() {
+    for (final id in _cache.keys.toList()) {
+      release(id);
+    }
+  }
+}
+
+class _WarmedDrama {
+  _WarmedDrama(this.id);
+  final String id;
+  DramaDetail? detail;
+  List<DramaSeason> seasons = const [];
+  PlaybackPlan? plan;
+}
+
 /// 「推荐」标签页：抖音式全屏短剧刷剧流。
 /// 上滑换下一部剧、下滑回上一部；每部剧懒加载详情并进入完整播放器，
 /// 追剧/选集/全屏/弹幕/详情/设置等能力全部复用现有 [PlaybackPage]。
@@ -33,6 +110,7 @@ class RecommendPage extends StatefulWidget {
 class _RecommendPageState extends State<RecommendPage> {
   late final AppRepository _repo = AppScope.of(context).repository;
   late final PageController _pages = PageController();
+  late final _FeedNextWarmer _warmer = _FeedNextWarmer(_repo);
 
   List<SourceSite> _sources = const [];
   String _sourceId = '';
@@ -154,6 +232,7 @@ class _RecommendPageState extends State<RecommendPage> {
     // 必须在 setState 之后写回：setRecommendSource 会同步 notify，
     // 若在此之前调用，_allSources/_sourceId 还是旧值会导致本回调递归。
     if (sourceGone) {
+      _resetWarm();
       if (next.isNotEmpty) unawaited(widget.store.setRecommendSource(next));
       unawaited(_load());
     }
@@ -165,6 +244,30 @@ class _RecommendPageState extends State<RecommendPage> {
     }
     return true;
   }
+
+  /// 推荐沉浸刷剧：当前剧播放时预热「下一剧」（最多两部），滑到它即可直接命中。
+  /// 只保留当前位置附近的预热项，滑走/换源后释放，避免悬挂 native 播放会话。
+  void _warmAhead() {
+    if (_items.isEmpty) return;
+    final quality = widget.store.playbackPreferences.quality;
+    // 保留窗口包含「当前」：onPageChanged 先于 cell 重建触发，刚滑到的这一部
+    // 要等 _ensure 取用，不能在这里被当成过期项释放掉。
+    final keep = <String>{
+      _items[_current].id,
+      for (var delta = 1; delta <= 2; delta++)
+        if (_current + delta < _items.length) _items[_current + delta].id,
+    };
+    for (final id in _warmer.ids.toList()) {
+      if (!keep.contains(id)) _warmer.release(id);
+    }
+    // 只主动预热「下一部/再下一部」；当前这部由播放器 resolve 或消费已有预热。
+    for (var delta = 1; delta <= 2; delta++) {
+      if (_current + delta >= _items.length) break;
+      _warmer.warm(_items[_current + delta], quality: quality);
+    }
+  }
+
+  void _resetWarm() => _warmer.clear();
 
   static const _fallbackSite = SourceSite('', '', '');
 
@@ -179,6 +282,7 @@ class _RecommendPageState extends State<RecommendPage> {
     recommendActive.removeListener(_onActiveChanged);
     recommendFullscreen.removeListener(_onFullscreenChanged);
     widget.store.removeListener(_onSourcesChanged);
+    _resetWarm();
     _pages.dispose();
     super.dispose();
   }
@@ -225,6 +329,8 @@ class _RecommendPageState extends State<RecommendPage> {
         _error = page.warning.isEmpty ? null : page.warning;
         _loading = _more = false;
       });
+      // 推荐沉浸刷剧：数据就绪后预热下一剧，滑到它时首集可直接命中。
+      _warmAhead();
       // 到底部且还有更多 → 继续拉，凑够一屏可刷的剧。
       if (_items.length <= 2 && _hasMore && !more) {
         unawaited(_load(more: true));
@@ -242,6 +348,7 @@ class _RecommendPageState extends State<RecommendPage> {
     if (id == _sourceId) return;
     // 记住刷剧流选择的站源，重启 app 后仍然沿用（与常规播放器 source 分开）。
     unawaited(widget.store.setRecommendSource(id));
+    _resetWarm();
     setState(() {
       _sourceId = id;
       _items = const [];
@@ -283,6 +390,8 @@ class _RecommendPageState extends State<RecommendPage> {
   void _onPageChanged(int index) {
     if (index == _current) return;
     setState(() => _current = index);
+    // 预开下一剧：随滑动推进预热窗口。
+    _warmAhead();
     // 刷到最后几部且还有更多 → 自动加载下一批。
     if (index >= _items.length - 3 && _hasMore && !_more && !_loading) {
       unawaited(_load(more: true));
@@ -315,6 +424,7 @@ class _RecommendPageState extends State<RecommendPage> {
                 store: widget.store,
                 drama: _items[index],
                 active: _pageActive && index == _current,
+                warmer: _warmer,
               ),
             ),
           // 顶部「推荐 · 官方免费短剧 · 上滑换剧」条。
@@ -456,11 +566,13 @@ class _FeedCell extends StatefulWidget {
     required this.store,
     required this.drama,
     required this.active,
+    required this.warmer,
   });
 
   final LocalStore store;
   final Drama drama;
   final bool active;
+  final _FeedNextWarmer warmer;
 
   @override
   State<_FeedCell> createState() => _FeedCellState();
@@ -491,18 +603,40 @@ class _FeedCellState extends State<_FeedCell> {
     if (_handle != null || _generation > 0) return;
     final generation = ++_generation;
     final repo = AppScope.of(context).repository;
+    // 命中「预开下一剧」：详情/季列表/首集播放计划都已提前备好。
+    // take 会移出缓存并移交播放计划所有权；后续无论走到哪个分支都要妥善处置。
+    final warm = widget.warmer.take(widget.drama.id);
+    PlaybackPlan? seedPlan = warm?.plan;
+    void releaseSeed() {
+      final plan = seedPlan;
+      seedPlan = null;
+      if (plan != null) {
+        unawaited(repo.release(plan.session).catchError((Object _) {}));
+      }
+    }
+
     try {
       // 详情与季列表并发拉取：detail action 不带 seasons，必须单独调 seasons
       // 才能让推荐流的选集面板出现「选季」标签（与正常播放器一致）。
-      final detailFuture = repo.detail(widget.drama);
-      final seasonsFuture = repo
-          .seasons(widget.drama)
-          .catchError((Object _) => <DramaSeason>[]);
-      final detail = await detailFuture;
-      final seasons = await seasonsFuture;
-      if (!mounted || generation != _generation) return;
-      if (detail.episodes.isEmpty) throw StateError(tr('暂无可播放的分集'));
-      if (!widget.active) return;
+      // 命中预热时直接用缓存，省掉两次网络往返。
+      final detail = warm?.detail ?? await repo.detail(widget.drama);
+      final seasons = warm != null
+          ? warm.seasons
+          : await repo
+              .seasons(widget.drama)
+              .catchError((Object _) => <DramaSeason>[]);
+      if (!mounted || generation != _generation) {
+        releaseSeed();
+        return;
+      }
+      if (detail.episodes.isEmpty) {
+        releaseSeed();
+        throw StateError(tr('暂无可播放的分集'));
+      }
+      if (!widget.active) {
+        releaseSeed();
+        return;
+      }
       // 注入季列表：让推荐流选集面板也能切季。
       final detailWithSeasons = seasons.isEmpty
           ? detail
@@ -527,10 +661,17 @@ class _FeedCellState extends State<_FeedCell> {
         preopen: preopen,
         // 推荐刷剧流刷过的剧不写入观看历史。
         recordHistory: false,
+        // 只作用于推荐沉浸刷剧：预开策略改为「优先预开下一剧，
+        // 本剧下一集推迟到进度过半」，并把预热到的首集计划种入播放器。
+        feedMode: true,
+        seedPlan: seedPlan,
       );
+      // 计划所有权已转交 session，勿再释放。
+      seedPlan = null;
       _handle = handle;
       if (mounted) setState(() {});
     } catch (error) {
+      releaseSeed();
       if (!mounted || generation != _generation) return;
       setState(() => _error = error.toString());
     }

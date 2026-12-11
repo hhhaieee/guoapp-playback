@@ -110,6 +110,45 @@ class PlaybackPreloader extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 用外部（推荐沉浸刷剧）预热好的播放计划填充缓存，让首次 play(index) 直接
+  /// 命中 warmed 路径，省掉一次 resolve 网络往返。
+  ///
+  /// 刻意不 notifyListeners：seed 发生在 session 构造期，若此刻 _prime 被触发，
+  /// 它会按「下一集」identity 调用 take 并把尚未消费的 seed 清掉。
+  void seed(
+    Drama drama,
+    Episode episode,
+    PlaybackPlan plan, {
+    int quality = 0,
+    bool online = false,
+  }) {
+    final old = _ready;
+    _ready = null;
+    _identity = null;
+    _delay?.cancel();
+    _delay = null;
+    _generation++;
+    if (old != null && old.session != plan.session) {
+      unawaited(repository.release(old.session).catchError((Object _) {}));
+    }
+    if (_closed) {
+      unawaited(repository.release(plan.session).catchError((Object _) {}));
+      return;
+    }
+    _identity = _key(drama, episode, quality, online);
+    _ready = plan;
+    var expires = _now().add(const Duration(minutes: 2));
+    if (plan.expiresAt > 0) {
+      final authorizationExpiry = DateTime.fromMillisecondsSinceEpoch(
+        plan.expiresAt,
+      ).subtract(const Duration(seconds: 5));
+      if (authorizationExpiry.isBefore(expires)) expires = authorizationExpiry;
+    }
+    _expires = expires.isAfter(_now()) ? expires : _now();
+    _retryAt = DateTime(2000);
+    error = '';
+  }
+
   PlaybackPlan? take(
     Drama drama,
     Episode episode, {
