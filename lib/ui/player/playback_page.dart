@@ -45,9 +45,6 @@ class _PlaybackPageState extends State<PlaybackPage> {
   /// 进入全屏那一刻锁定的方向：横屏资源走横屏播放器，竖屏资源走竖屏播放器。
   /// 用快照避免全屏期间宽高比变化导致播放器来回切换。
   bool _feedFullscreenWide = false;
-  /// 推荐流竖屏资源在常规竖屏播放器里再次点全屏后，进入「常规全屏」
-  /// （横屏铺满的 LandscapePlayerPage）的子态。退出全屏时复位。
-  bool _feedNormalFullscreen = false;
   final _pageScope = FocusScopeNode(debugLabel: 'playbackPage');
   final _pip = PictureInPicture.instance;
   late bool _wideVideo = _measure();
@@ -163,8 +160,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
       autoEnter:
           !_television &&
           !_audio &&
-          // 推荐刷剧流内不自动进入画中画：切剧/切 tab 频繁，系统 PiP 会打断沉浸刷剧。
-          !widget.feedMode &&
+          // 推荐刷剧流「未进全屏」时不自动画中画：切剧/切 tab 频繁会打断沉浸。
+          // 进入全屏后等同常规播放器，继承用户当前的画中画/后台/暂停模式偏好。
+          (!widget.feedMode || _feedFullscreen) &&
           widget.store.playbackPreferences.autoPictureInPicture &&
           // 后台播放与自动画中画互斥：选了后台播放就绝不自动进画中画。
           !widget.store.playbackPreferences.backgroundPlayback,
@@ -193,8 +191,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
       autoEnter:
           !_television &&
           !_audio &&
-          // 推荐刷剧流内不自动进入画中画：切剧/切 tab 频繁，系统 PiP 会打断沉浸刷剧。
-          !widget.feedMode &&
+          // 推荐刷剧流「未进全屏」时不自动画中画：切剧/切 tab 频繁会打断沉浸。
+          // 进入全屏后等同常规播放器，继承用户当前的画中画/后台/暂停模式偏好。
+          (!widget.feedMode || _feedFullscreen) &&
           widget.store.playbackPreferences.autoPictureInPicture &&
           // 后台播放与自动画中画互斥：选了后台播放就绝不自动进画中画。
           !widget.store.playbackPreferences.backgroundPlayback,
@@ -339,7 +338,6 @@ class _PlaybackPageState extends State<PlaybackPage> {
     setState(() {
       _feedFullscreen = true;
       _feedFullscreenWide = wide;
-      _feedNormalFullscreen = false;
     });
     recommendFullscreen.value = true;
     unawaited(_session.beginHistoryRecording());
@@ -348,54 +346,46 @@ class _PlaybackPageState extends State<PlaybackPage> {
         wide ? PlayerOrientation.lockedLandscape : PlayerOrientation.lockedPortrait,
       ),
     );
+    // 进入全屏后画中画/后台/暂停模式改为继承常规偏好，即时同步给 PiP。
+    _sync();
   }
 
   /// 标准全屏播放器退出：回到推荐刷剧流。
   void _exitFeedFullscreen() {
     if (!_feedFullscreen) return;
-    setState(() {
-      _feedFullscreen = false;
-      _feedNormalFullscreen = false;
-    });
+    setState(() => _feedFullscreen = false);
     recommendFullscreen.value = false;
     unawaited(AppDevice.setPlayerOrientation(PlayerOrientation.portrait));
-  }
-
-  /// 推荐流竖屏资源的常规竖屏播放器里点「全屏」：进入常规全屏（横屏铺满播放器）。
-  /// 与第一次从刷剧点全屏不同——那次按资源方向分流，这次明确进标准横屏全屏。
-  /// 退出全屏箭头 / 系统返回仍由 onExit(_exitFeedFullscreen) 回到刷剧流。
-  void _enterFeedNormalFullscreen() {
-    if (_feedNormalFullscreen) return;
-    setState(() => _feedNormalFullscreen = true);
-    unawaited(AppDevice.setPlayerOrientation(PlayerOrientation.landscape));
+    // 回到刷剧流恢复「不自动画中画」，即时同步给 PiP。
+    _sync();
   }
 
   Widget _page(BuildContext context) {
-    // 推荐流的全屏态：脱离刷剧 UI，按资源方向进入对应的常规播放器。
-    // 横屏资源→标准横屏播放器；竖屏资源→常规竖屏播放器。两者返回都回刷剧流。
+    // 推荐流的全屏态：脱离刷剧 UI，完全等同常规播放器。
+    // 按钮 / 手势 / 画中画等一律继承常规逻辑，唯一特殊点是「退出/返回」回刷剧流。
     if (widget.feedMode && _feedFullscreen) {
       final mini = _pip.available && (!Platform.isIOS || !_audio)
           ? () => unawaited(_enterMini())
           : null;
-      // 横屏资源，或竖屏资源在常规竖屏播放器里再次点全屏进入的「常规全屏」：
-      // 统一走横屏铺满的标准全屏播放器，退出/返回仍回刷剧流。
-      if (_feedFullscreenWide || _feedNormalFullscreen) {
+      // 不传 onFullscreen：横屏播放器的全屏按钮走常规 _rotate 逻辑，
+      // 横屏全屏 → 点退出全屏 → 竖屏详情（视频在上+简介选集）→ 再点全屏 → 回横屏全屏。
+      // 这也正是常规播放器的「横屏全屏 ↔ 竖屏详情」互切行为。
+      if (_feedFullscreenWide) {
         return LandscapePlayerPage(
           store: widget.store,
           handle: widget.handle,
           followSensor: false,
-          onFullscreen: _exitFeedFullscreen,
-          // 退出全屏箭头/系统返回键都回到推荐刷剧流。
+          // 退出箭头/系统返回键经 onExit 回到推荐刷剧流；全屏按钮由播放器内部处理。
           onExit: _exitFeedFullscreen,
           onMiniWindow: mini,
         );
       }
       // 竖屏资源：常规竖屏播放器（带标题 / 选集 / 详情 / 设置）。
-      // 点全屏进入常规全屏（不再直接退回刷剧）；返回箭头仍回刷剧流。
+      // 竖屏资源常规就没有右下角全屏按钮，这里不传 onFullscreen 保持一致；
+      // 返回箭头/系统返回键经 onExit 回刷剧流。
       return PortraitPlayerPage(
         store: widget.store,
         handle: widget.handle,
-        onFullscreen: _enterFeedNormalFullscreen,
         onExit: _exitFeedFullscreen,
         onMiniWindow: mini,
       );

@@ -517,8 +517,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     session: () => _session,
     scope: PlayerInputScope.video,
     onHint: _say,
+    // 全屏快捷键走常规横竖屏切换；onExit 仅用于「返回/退出播放器」，
+    // 不参与全屏切换，避免推荐刷剧全屏态下快捷键误触发退出。
     onFullscreen:
-        widget.onExit ??
         widget.onFullscreen ??
         () => _rotate(
           MediaQuery.sizeOf(context).width > MediaQuery.sizeOf(context).height,
