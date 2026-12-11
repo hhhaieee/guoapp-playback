@@ -595,6 +595,23 @@ class LocalStore extends ChangeNotifier {
     return value is String && value.isNotEmpty ? value : '';
   }
 
+  /// 演员头像外部资料源密钥。仅保存在本机，不写入备份/账号同步白名单。
+  String get tmdbApiKey {
+    final value = _settings['tmdbApiKey'];
+    return value is String ? value : '';
+  }
+
+  Future<void> setTmdbApiKey(String value) =>
+      _setting('tmdbApiKey', value.trim());
+
+  String get thePornDbToken {
+    final value = _settings['thePornDbToken'];
+    return value is String ? value : '';
+  }
+
+  Future<void> setThePornDbToken(String value) =>
+      _setting('thePornDbToken', value.trim());
+
   /// 聚合搜索：一次搜索所有可用站源并汇总结果。
   bool get aggregateSearch => _flag('aggregateSearch', false);
 

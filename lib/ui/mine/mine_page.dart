@@ -6,6 +6,7 @@ import '../../download_converter.dart';
 import '../../merge_queue.dart';
 import '../../download_overview.dart';
 import '../../local_store.dart';
+import '../actor/actor_page.dart';
 import '../app_scope.dart';
 import '../downloads/downloads_page.dart';
 import '../modules/modules_page.dart';
@@ -61,6 +62,9 @@ class MinePage extends StatelessWidget {
   void _openModules(BuildContext context) =>
       openPage<void>(context, (_) => ModulesPage(store: store));
 
+  void _openActor(BuildContext context) =>
+      openPage<void>(context, (_) => ActorPage(store: store));
+
   Future<void> _openGroup(BuildContext context, SettingsGroup group) =>
       openSettingsGroup(context, store, group);
 
@@ -84,6 +88,11 @@ class MinePage extends StatelessWidget {
       ),
       GroupCard(
         children: [
+          SettingsTile(
+            icon: Icons.person_outline,
+            title: '演员',
+            onTap: () => _openActor(context),
+          ),
           SettingsTile(
             icon: Icons.download_rounded,
             title: '下载',

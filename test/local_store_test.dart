@@ -422,6 +422,22 @@ void main() {
       expect(restarted.preferences.getString('plugin_secret'), 'stays-local');
     });
 
+    test('actor source keys stay local and out of backups', () async {
+      final store = await _open();
+      await store.setTmdbApiKey('tmdb-secret-value');
+      await store.setThePornDbToken('porndb-secret-value');
+      expect(store.tmdbApiKey, 'tmdb-secret-value');
+      expect(store.thePornDbToken, 'porndb-secret-value');
+
+      final backup = await store.exportBackup();
+      expect(backup, isNot(contains('tmdb-secret-value')));
+      expect(backup, isNot(contains('porndb-secret-value')));
+
+      final restarted = await restartStore(store);
+      expect(restarted.tmdbApiKey, 'tmdb-secret-value');
+      expect(restarted.thePornDbToken, 'porndb-secret-value');
+    });
+
     test('source switches survive a round trip', () async {
       installSourceFixture();
       final store = await _open();
