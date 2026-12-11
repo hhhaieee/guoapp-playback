@@ -264,6 +264,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     unawaited(HapticFeedback.selectionClick());
     setState(() => _panel = null);
     _session.setLocked(true);
+    // 暂停状态下点锁屏：恢复播放（横/竖屏一致）。
+    if (_session.paused) _session.togglePlayback();
     _say(tr('已锁定，点屏幕显示锁图标'));
   }
 
