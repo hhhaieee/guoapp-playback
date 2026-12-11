@@ -30,6 +30,7 @@ class PlaybackPage extends StatefulWidget {
   });
   final LocalStore store;
   final PlaybackHandle handle;
+
   /// 推荐刷剧流内嵌：禁用竖屏播放器内部的切集滑动，让上滑手势换剧。
   final bool feedMode;
 
@@ -40,10 +41,13 @@ class PlaybackPage extends StatefulWidget {
 class _PlaybackPageState extends State<PlaybackPage> {
   final _padFullscreen = ValueNotifier(false);
   bool _windowFullscreen = false;
+
   /// 推荐流点全屏后临时置 true，脱离刷剧 UI 走标准播放器；退出时复位。
   bool _feedFullscreen = false;
-  /// 进入全屏那一刻锁定的方向：横屏资源走横屏播放器，竖屏资源走竖屏播放器。
-  /// 用快照避免全屏期间宽高比变化导致播放器来回切换。
+
+  /// 推荐全屏态当前使用的播放器方向：true=横屏全屏，false=竖屏样式。
+  /// 进入全屏时按资源方向锁定快照，避免宽高比变化导致来回切换；
+  /// 横屏视频开启「竖屏样式」后先以竖屏样式显示，点选集旁全屏按钮才切到这里。
   bool _feedFullscreenWide = false;
   final _pageScope = FocusScopeNode(debugLabel: 'playbackPage');
   final _pip = PictureInPicture.instance;
@@ -331,10 +335,16 @@ class _PlaybackPageState extends State<PlaybackPage> {
 
   /// 推荐流里点全屏：按资源方向进入对应的常规播放器。
   /// 横屏资源→标准横屏播放器，竖屏资源→常规竖屏播放器，两者都锁相应方向。
+  /// 例外：开启「横屏视频也使用竖屏样式」时，横屏资源也先进竖屏样式播放器，
+  /// 由选集旁的全屏按钮切换横屏全屏，与常规点播完全一致。
   /// 同时把当前剧纳入观看历史：点进全屏视为开始「认真看」这部剧。
   void _enterFeedFullscreen() {
     if (_feedFullscreen) return;
-    final wide = _wideVideo;
+    // 竖屏样式偏好对推荐全屏态同样生效（与常规点播条件一致：仅竖屏朝向时）。
+    final portraitStyle =
+        widget.store.playbackPreferences.portraitStyleForWide &&
+        MediaQuery.orientationOf(context) == Orientation.portrait;
+    final wide = _wideVideo && !portraitStyle;
     setState(() {
       _feedFullscreen = true;
       _feedFullscreenWide = wide;
@@ -347,11 +357,24 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _session.setFeedMode(false);
     unawaited(
       AppDevice.setPlayerOrientation(
-        wide ? PlayerOrientation.lockedLandscape : PlayerOrientation.lockedPortrait,
+        wide
+            ? PlayerOrientation.lockedLandscape
+            : PlayerOrientation.lockedPortrait,
       ),
     );
     // 进入全屏后画中画/后台/暂停模式改为继承常规偏好，即时同步给 PiP。
     _sync();
+  }
+
+  /// 竖屏样式下的横屏视频点选集旁全屏按钮：切到标准横屏全屏。
+  /// 与常规点播「横屏视频也使用竖屏样式」点全屏完全一致，但仍留在推荐全屏态
+  /// （退出/返回依旧回刷剧流）。
+  void _switchFeedStyleToLandscape() {
+    if (!_feedFullscreen || _feedFullscreenWide) return;
+    setState(() => _feedFullscreenWide = true);
+    unawaited(
+      AppDevice.setPlayerOrientation(PlayerOrientation.lockedLandscape),
+    );
   }
 
   /// 标准全屏播放器退出：回到推荐刷剧流。
@@ -386,12 +409,15 @@ class _PlaybackPageState extends State<PlaybackPage> {
           onMiniWindow: mini,
         );
       }
-      // 竖屏资源：常规竖屏播放器（带标题 / 选集 / 详情 / 设置）。
-      // 竖屏资源常规就没有右下角全屏按钮，这里不传 onFullscreen 保持一致；
+      // 竖屏样式（含「横屏视频也使用竖屏样式」开启时的横屏资源）：
+      // 常规竖屏播放器（带标题 / 选集 / 详情 / 设置）。
+      // 横屏资源在竖屏样式下，选集旁提供全屏按钮切到横屏全屏（与常规一致）；
+      // 真·竖屏资源常规没有全屏按钮，不传 onFullscreen 保持一致。
       // 返回箭头/系统返回键经 onExit 回刷剧流。
       return PortraitPlayerPage(
         store: widget.store,
         handle: widget.handle,
+        onFullscreen: _wideVideo ? _switchFeedStyleToLandscape : null,
         onExit: _exitFeedFullscreen,
         onMiniWindow: mini,
       );
