@@ -831,6 +831,7 @@ func (engine *nativeEngine) nativeExternalActorAvatar(ctx context.Context, input
 		SourceID:    actress.SourceID,
 		ID:          actress.ID,
 		Name:        actress.Name,
+		NameAliases: actress.Aliases,
 		Aliases:     input.Aliases,
 		TMDBKey:     input.TMDBKey,
 		PorndbToken: input.PorndbToken,

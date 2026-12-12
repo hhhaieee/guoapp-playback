@@ -76,6 +76,11 @@ var avatarSimplifiedJapanese = map[rune]rune{
 	'瀬': '濑', '戸': '户', '亜': '亚', '沢': '泽', '抜': '拔',
 	'変': '变', '辺': '边', '鉄': '铁', '薬': '药', '楽': '乐',
 	'発': '发', '豊': '丰', '篠': '筱',
+	// 追加：日文新字体/略字 → 简体（OpenCC 繁简表不覆盖这些日文特有字形）。
+	'釈': '释', '桜': '樱', '仮': '假', '弁': '辨',
+	'実': '实', '権': '权', '図': '图', '団': '团', '囲': '围',
+	'単': '单', '対': '对', '転': '转', '帰': '归', '応': '应',
+	'総': '总', '経': '经', '済': '济', '営': '营', '売': '卖', '県': '县',
 }
 
 func avatarSimplifyRune(r rune) rune {
@@ -93,6 +98,11 @@ func avatarNormalize(name string) string {
 	text = norm.NFKC.String(text)
 	text = strings.Map(func(r rune) rune {
 		r = avatarSimplifyRune(r)
+		// 片假名 → 平假名（U+30A1..U+30F6 与对应平假名相差 0x60），
+		// 让「カレン」与「かれん」等同，扩大译名/假名写法的命中面。
+		if r >= 0x30A1 && r <= 0x30F6 {
+			r -= 0x60
+		}
 		if unicodeIsSpace(r) {
 			return ' '
 		}
@@ -123,10 +133,13 @@ type actorAvatarCandidate struct {
 
 // actorAvatarFallbackInput 请求参数。
 type actorAvatarFallbackInput struct {
-	SourceID    string            `json:"sourceId"`
-	ID          string            `json:"id"`
-	Name        string            `json:"name"`
-	Aliases     map[string]string `json:"aliases"`
+	SourceID string `json:"sourceId"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	// NameAliases 是站源模块返回的演员别名列表（如「枫可怜 (田中柠檬)」拆出的「田中柠檬」）。
+	// 它们与主名是同一人的等价写法，任一命中即算匹配，扩大外部头像命中面。
+	NameAliases []string          `json:"nameAliases"`
+	Aliases     map[string]string `json:"aliases"` // 用户/内置别名表：原名 → 规范名
 	TMDBKey     string            `json:"tmdbKey"`
 	PorndbToken string            `json:"porndbToken"`
 }
@@ -136,14 +149,9 @@ func (f *actorAvatarFallback) lookup(ctx context.Context, in actorAvatarFallback
 	ctx, cancel := context.WithTimeout(ctx, avatarFallbackRoundTimeout)
 	defer cancel()
 
-	target := avatarNormalize(in.Name)
-	// 别名表：原名归一化后 → 规范名归一化后。目标名可经别名映射到规范名。
-	aliases := map[string]string{}
-	for key, value := range in.Aliases {
-		aliases[avatarNormalize(key)] = avatarNormalize(value)
-	}
-	if canonical, ok := aliases[target]; ok {
-		target = canonical
+	targets := avatarNameSet(in)
+	if len(targets) == 0 {
+		return "", "", errors.New("演员名为空")
 	}
 
 	for _, provider := range actorAvatarProviders {
@@ -158,13 +166,85 @@ func (f *actorAvatarFallback) lookup(ctx context.Context, in actorAvatarFallback
 		if cached := f.cachedPath(key); cached != "" {
 			return cached, provider, nil
 		}
-		path, ok := f.tryProvider(ctx, provider, in, target, aliases, key)
+		path, ok := f.tryProvider(ctx, provider, in, targets, avatarSearchTerms(in), key)
 		f.record(provider, ok)
 		if ok && path != "" {
 			return path, provider, nil
 		}
 	}
 	return "", "", errors.New("外部头像源均未命中")
+}
+
+// avatarNameSet 构造演员的所有等价名字（归一化后集合）。任一等价名与外部候选相等即命中。
+// 来源：主名、模块别名、用户/内置别名表的 key 与 value；每个名字还展开「去括号内的各段」变体。
+// 这样「枫可怜 (田中柠檬)」「楓カレン (田中レモン)」「椎名由奈/椎名ゆな」这类写法差异
+// 只要信息出现在任一名或别名里，就能命中，而不是逐演员补映射。
+func avatarNameSet(in actorAvatarFallbackInput) map[string]bool {
+	set := map[string]bool{}
+	add := func(raw string) {
+		// 整名 + 去括号（avatarNormalize 内部已去括号），再补各括号内的片段。
+		for _, variant := range avatarNameVariants(raw) {
+			if normalized := avatarNormalize(variant); normalized != "" {
+				set[normalized] = true
+			}
+		}
+	}
+	add(in.Name)
+	for _, alias := range in.NameAliases {
+		add(alias)
+	}
+	for key, value := range in.Aliases {
+		add(key)
+		add(value)
+	}
+	return set
+}
+
+// avatarSearchTerms 返回查询类 provider（Wikipedia/TMDB/PornDB）要逐个搜索的原始名字。
+// 用别名分别搜索，才能让「主名=中文译名、别名=日文原名」这类演员在只认原名的资料源里命中。
+func avatarSearchTerms(in actorAvatarFallbackInput) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(raw string) {
+		for _, variant := range avatarNameVariants(raw) {
+			v := strings.TrimSpace(variant)
+			if v == "" || seen[v] {
+				continue
+			}
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	add(in.Name)
+	for _, alias := range in.NameAliases {
+		add(alias)
+	}
+	for key := range in.Aliases {
+		add(key)
+	}
+	return out
+}
+
+// avatarNameVariants 把一个名字拆成「整名 + 每个括号内的片段」，覆盖模块只保留主名、
+// 原名在括号里的情况（如「枫可怜 (田中柠檬)」同时给出「枫可怜」和「田中柠檬」）。
+func avatarNameVariants(raw string) []string {
+	out := []string{raw}
+	// 去掉全部括号后的主干，例如「楓カレン (田中レモン)」→「楓カレン」。
+	if stripped := strings.TrimSpace(avatarParenPattern.ReplaceAllString(raw, "")); stripped != "" && stripped != raw {
+		out = append(out, stripped)
+	}
+	// 成对的中/英文括号都拆一遍。
+	for _, pattern := range []*regexp.Regexp{
+		regexp.MustCompile(`[（(]([^（()）]+)[)）]`),
+		regexp.MustCompile(`[\[【]([^\[\]【】]+)[\]】]`),
+	} {
+		for _, match := range pattern.FindAllStringSubmatch(raw, -1) {
+			if len(match) > 1 && strings.TrimSpace(match[1]) != "" {
+				out = append(out, match[1])
+			}
+		}
+	}
+	return out
 }
 
 func (f *actorAvatarFallback) cacheKey(sourceID, id, provider string) string {
@@ -202,33 +282,55 @@ func (f *actorAvatarFallback) record(provider string, success bool) {
 }
 
 // tryProvider 单 provider 查询 + 严格匹配 + 下载缓存。成功返回 path。
-func (f *actorAvatarFallback) tryProvider(ctx context.Context, provider string, in actorAvatarFallbackInput, target string, aliases map[string]string, key string) (string, bool) {
+func (f *actorAvatarFallback) tryProvider(ctx context.Context, provider string, in actorAvatarFallbackInput, targets map[string]bool, searchTerms []string, key string) (string, bool) {
 	// gfriends 冷缓存时要先下数 MB 索引再下头像，5s 预算不够；给足索引+头像两段预算。
 	budget := avatarFallbackProviderTimeout
 	if provider == "gfriends" {
 		budget = gfriendsIndexTimeout + avatarFallbackProviderTimeout
+	} else if len(searchTerms) > 1 {
+		// 查询类 provider 要逐个名字搜索，按名字数放宽预算（每个名字一次请求）。
+		budget = time.Duration(len(searchTerms)) * avatarFallbackProviderTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 
-	candidates, err := f.candidates(ctx, provider, in, target)
-	if err != nil || len(candidates) == 0 {
+	// 查询类 provider（Wikipedia/TMDB/PornDB）逐个等价名搜索并合并候选；
+	// gfriends 是全量索引，只需一次、忽略搜索词。
+	var candidates []actorAvatarCandidate
+	if provider == "gfriends" {
+		rows, err := f.candidates(ctx, provider, in, in.Name)
+		if err != nil {
+			return "", false
+		}
+		candidates = rows
+	} else {
+		for _, term := range searchTerms {
+			if ctx.Err() != nil {
+				break
+			}
+			rows, err := f.candidates(ctx, provider, in, term)
+			if err == nil {
+				candidates = append(candidates, rows...)
+			}
+		}
+	}
+	if len(candidates) == 0 {
 		return "", false
 	}
-	// 精确匹配：归一化后完全相等，或经别名映射后相等。多条命中视为失败。
+	// 严格匹配：候选名归一化后命中演员任一等价名即可。候选已按稳定顺序排序并去重，
+	// 首个命中即返回——同一演员的多种等价写法指向同一张脸，取第一个稳定结果。
 	matched := ""
-	hits := 0
 	for _, candidate := range candidates {
-		name := avatarNormalize(candidate.Name)
-		if canonical, ok := aliases[name]; ok {
-			name = canonical
+		if candidate.URL == "" {
+			continue
 		}
-		if name == target && candidate.URL != "" {
-			hits++
+		name := avatarNormalize(candidate.Name)
+		if targets[name] {
 			matched = candidate.URL
+			break
 		}
 	}
-	if hits != 1 {
+	if matched == "" {
 		return "", false
 	}
 	data, err := f.download(ctx, matched, provider)

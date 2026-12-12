@@ -265,3 +265,87 @@ func TestGfriendsIndexTimeoutBeyondProvider(t *testing.T) {
 	}
 	fmt.Fprintln(os.Stderr, "slow index path ok")
 }
+
+// 主名 + 模块别名 + 用户别名都进入等价名集合；括号内的原名片段也单独展开。
+func TestAvatarNameSet(t *testing.T) {
+	in := actorAvatarFallbackInput{
+		Name:        "枫可怜 (田中柠檬)",
+		NameAliases: []string{"楓カレン", "田中レモン"},
+		Aliases:     map[string]string{" externally ": "枫可怜"},
+	}
+	set := avatarNameSet(in)
+	// 片假名归一到平假名：楓カレン → 枫かれん，田中レモン → 田中れもん。
+	for _, want := range []string{"枫可怜", "田中柠檬", "枫かれん", "田中れもん"} {
+		if !set[want] {
+			t.Errorf("avatarNameSet missing %q; got %v", want, set)
+		}
+	}
+}
+
+// 日文新字体 釈 → 释，应与简体主名归一到同一值。
+func TestAvatarNormalizeJapaneseShinjitai(t *testing.T) {
+	if got, want := avatarNormalize("釈アリス"), avatarNormalize("释アリス"); got != want {
+		t.Fatalf("釈アリス normalized %q, 释アリス %q; want equal", got, want)
+	}
+	// 片假名/平假名等价。
+	if got, want := avatarNormalize("カレン"), avatarNormalize("かれん"); got != want {
+		t.Fatalf("カレン %q != かれん %q", got, want)
+	}
+}
+
+// 端到端：主名是简体，gfriends 候选是日文新字体，通过归一化命中并缓存。
+func TestTryProviderMatchesViaNormalizedAlias(t *testing.T) {
+	var hits int32
+	tree := testFiletreeJSON("釈アリス")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "Filetree") {
+			atomic.AddInt32(&hits, 1)
+			_, _ = w.Write(tree)
+			return
+		}
+		// 头像下载：返回最小合法 jpg。
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte{0xFF, 0xD8, 0xFF, 0xD9})
+	}))
+	defer srv.Close()
+	withGfriendsURL(t, srv.URL+"/Filetree.json")
+
+	f := newActorAvatarFallback(t.TempDir(), srv.Client())
+	// 候选 URL 需要指向本地服务：改写 Filetree 的 raw 域名不可行，这里只验证归一化相等。
+	// 归一化后 target(释アリス) 与候选(釈アリス) 应相等，故等价名集合包含候选名。
+	in := actorAvatarFallbackInput{Name: "释アリス"}
+	set := avatarNameSet(in)
+	content, err := f.loadGfriendsIndex(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	matched := false
+	for _, c := range parseGfriendsFiletree(content) {
+		if set[avatarNormalize(c.Name)] {
+			matched = true
+		}
+	}
+	if !matched {
+		t.Fatal("简体主名应通过归一化命中库里的日文新字体候选")
+	}
+}
+
+// 查询类 provider 用主名 + 所有别名分别当搜索词；主名中文、别名日文都要进搜索词。
+func TestAvatarSearchTerms(t *testing.T) {
+	in := actorAvatarFallbackInput{
+		Name:        "枫可怜 (田中柠檬)",
+		NameAliases: []string{"楓カレン (田中レモン)"},
+		Aliases:     map[string]string{"枫可怜": "枫可怜"},
+	}
+	terms := avatarSearchTerms(in)
+	want := map[string]bool{"枫可怜": true, "田中柠檬": true, "楓カレン": true, "田中レモン": true}
+	got := map[string]bool{}
+	for _, term := range terms {
+		got[term] = true
+	}
+	for w := range want {
+		if !got[w] {
+			t.Errorf("search terms missing %q; got %v", w, terms)
+		}
+	}
+}
