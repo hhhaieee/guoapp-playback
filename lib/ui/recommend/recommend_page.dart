@@ -45,10 +45,15 @@ class _FeedNextWarmer {
             .seasons(drama)
             .catchError((Object _) => <DramaSeason>[]);
         if (!identical(_cache[drama.id], entry)) return;
+        // 起始集按 id 确定性随机（前 6 集），预热与实际播放必须命中同一集，
+        // 否则 seedPlan 会与 index 对不上而播错。把 index 随预热结果一起缓存，
+        // 避免「播放时再算一次」因 id/集数口径不同而对不上。
+        final start = recommendStartIndex(drama.id, detail.episodes.length);
+        entry.startIndex = start;
         // preload 走 core 的 prebufferMB 注入：长视频/短剧的预缓冲「同理」生效。
         final plan = await repo.preload(
           drama,
-          detail.episodes.first,
+          detail.episodes[start],
           quality: quality,
         );
         final stillWanted = identical(_cache[drama.id], entry);
@@ -92,6 +97,24 @@ class _WarmedDrama {
   DramaDetail? detail;
   List<DramaSeason> seasons = const [];
   PlaybackPlan? plan;
+  /// 预热时选定的起始集，移交播放时直接复用，保证 seedPlan 命中同一集。
+  int startIndex = 0;
+}
+
+/// 推荐沉浸刷剧的起始集：前 6 集内按 drama.id 确定性挑一集，
+/// 总集数不足 6 集时固定第 1 集（index 0）。
+///
+/// 用 id 哈希而非 Random：同一部剧在「预热」与「真正播放」两处必须算出
+/// 同一个 index，否则 seedPlan（预热好的播放计划）会对不上而播错集。
+/// 不同剧的哈希分散在 0..5，视觉上即为「每次刷到的不一定是第一集」。
+int recommendStartIndex(String dramaId, int episodeCount) {
+  const head = 6;
+  if (episodeCount < head) return 0;
+  var hash = 0;
+  for (final unit in dramaId.codeUnits) {
+    hash = ((hash << 5) - hash + unit) & 0x7fffffff;
+  }
+  return hash % head;
 }
 
 /// 「推荐」标签页：抖音式全屏短剧刷剧流。
@@ -607,6 +630,7 @@ class _FeedCellState extends State<_FeedCell> {
     // take 会移出缓存并移交播放计划所有权；后续无论走到哪个分支都要妥善处置。
     final warm = widget.warmer.take(widget.drama.id);
     PlaybackPlan? seedPlan = warm?.plan;
+    final warmedIndex = warm?.startIndex;
     void releaseSeed() {
       final plan = seedPlan;
       seedPlan = null;
@@ -652,11 +676,18 @@ class _FeedCellState extends State<_FeedCell> {
       final preopen = widget.store.playbackPreferences.preopens(
         television: AppScope.of(context).television,
       );
+      // 命中预热直接复用其起始集（seedPlan 就是按这一集预热的）；
+      // 未命中才现场用确定性函数算，保证每次刷到同一部剧起始集稳定。
+      var start = warmedIndex ?? recommendStartIndex(
+        detail.drama.id,
+        detail.episodes.length,
+      );
+      if (start >= detail.episodes.length) start = 0;
       final handle = PlaybackHandle(
         repository: repo,
         store: widget.store,
         detail: detailWithSeasons,
-        index: 0,
+        index: start,
         autoplay: true,
         preopen: preopen,
         // 推荐刷剧流刷过的剧不写入观看历史。

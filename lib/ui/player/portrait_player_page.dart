@@ -587,22 +587,25 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             ),
           FadePresence(
             duration: Motion.medium,
+            // 推荐沉浸刷剧（feedMode）：加载时不弹「第N集」大字，只保留转圈。
+            // 选集弹窗/横屏点播仍照常显示，互不影响。
             child: waiting
                 ? Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       spacing: 16,
                       children: [
-                        Text(
-                          tr('第 {0} 集', [
-                            session.detail.episodes[index].number,
-                          ]),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w800,
+                        if (!widget.feedMode)
+                          Text(
+                            tr('第 {0} 集', [
+                              session.detail.episodes[index].number,
+                            ]),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
-                        ),
                         if (current) const CircularProgressIndicator(),
                       ],
                     ),
