@@ -238,7 +238,11 @@ class _ActorWorksPageState extends State<ActorWorksPage> {
               child: Column(
                 children: [
                   const SizedBox(height: 12),
-                  ActorAvatar(actress: widget.actress, size: 72),
+                  ActorAvatar(
+                    actress: widget.actress,
+                    size: 72,
+                    store: widget.store,
+                  ),
                   const SizedBox(height: 8),
                   Text(
                     widget.actress.name,

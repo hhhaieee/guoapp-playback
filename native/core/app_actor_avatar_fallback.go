@@ -1,0 +1,444 @@
+package core
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/text/unicode/norm"
+)
+
+// 演员头像外部回退：可选装饰项，只产出展示用头像，不写回 Actress 实体。
+// 固定 provider 顺序：gfriends → wikipedia → theporndb → tmdb，命中即停。
+// 缓存 key = sha256(sourceId + id + provider)，与源站头像缓存（covers-v1）完全分离。
+
+const (
+	avatarFallbackProviderTimeout = 5 * time.Second
+	avatarFallbackRoundTimeout    = 8 * time.Second
+	avatarFallbackMaxBytes        = 8 << 20
+)
+
+var actorAvatarProviders = []string{"gfriends", "wikipedia", "theporndb", "tmdb"}
+
+// 每个 provider 本会话的失败统计；样本>=4 且失败率>50% 时本会话跳过。
+type avatarFallbackStat struct {
+	fail  int
+	total int
+}
+
+type actorAvatarFallback struct {
+	directory string
+	client    *http.Client
+	mu        sync.Mutex
+	stats     map[string]*avatarFallbackStat
+}
+
+func newActorAvatarFallback(directory string, client *http.Client) *actorAvatarFallback {
+	return &actorAvatarFallback{
+		directory: filepath.Join(directory, "actor-avatars-v1"),
+		client:    client,
+		stats:     map[string]*avatarFallbackStat{},
+	}
+}
+
+// avatarNormalize 严格归一化：去括号内容 + NFKC（全角转半角）+ 精简繁简表 + 小写。
+// 只用于「完全相等」匹配，不做模糊/前缀/包含。
+var avatarParenPattern = regexp.MustCompile(`\([^)]*\)|\[[^\]]*\]|（[^）]*）|【[^】]*】`)
+
+var avatarSimplified = map[rune]rune{
+	'瀬': '濑', '戸': '户', '環': '环', '優': '优', '亜': '亚', '沢': '泽',
+	'抜': '拔', '麗': '丽', '華': '华', '風': '风', '雲': '云', '陳': '陈',
+	'劉': '刘', '楊': '杨', '黃': '黄', '張': '张', '趙': '赵',
+}
+
+func avatarNormalize(name string) string {
+	text := avatarParenPattern.ReplaceAllString(strings.TrimSpace(name), "")
+	text = norm.NFKC.String(text)
+	text = strings.Map(func(r rune) rune {
+		if simplified, ok := avatarSimplified[r]; ok {
+			return simplified
+		}
+		if unicodeIsSpace(r) {
+			return ' '
+		}
+		return toLowerRune(r)
+	}, text)
+	return strings.Map(func(r rune) rune {
+		if unicodeIsSpace(r) {
+			return -1
+		}
+		return r
+	}, text)
+}
+
+func unicodeIsSpace(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\r' }
+
+func toLowerRune(r rune) rune {
+	if r >= 'A' && r <= 'Z' {
+		return r + ('a' - 'A')
+	}
+	return r
+}
+
+// actorAvatarCandidate 外部资料源返回的候选（名字 + 头像 URL）。
+type actorAvatarCandidate struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
+
+// actorAvatarFallbackInput 请求参数。
+type actorAvatarFallbackInput struct {
+	SourceID    string            `json:"sourceId"`
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	Aliases     map[string]string `json:"aliases"`
+	TMDBKey     string            `json:"tmdbKey"`
+	PorndbToken string            `json:"porndbToken"`
+}
+
+// lookup 依次尝试各 provider。返回展示用 path 与 provider 标记。
+func (f *actorAvatarFallback) lookup(ctx context.Context, in actorAvatarFallbackInput) (string, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, avatarFallbackRoundTimeout)
+	defer cancel()
+
+	target := avatarNormalize(in.Name)
+	// 别名表：原名归一化后 → 规范名归一化后。目标名可经别名映射到规范名。
+	aliases := map[string]string{}
+	for key, value := range in.Aliases {
+		aliases[avatarNormalize(key)] = avatarNormalize(value)
+	}
+	if canonical, ok := aliases[target]; ok {
+		target = canonical
+	}
+
+	for _, provider := range actorAvatarProviders {
+		if ctx.Err() != nil {
+			return "", "", ctx.Err()
+		}
+		if f.disabledThisSession(provider) {
+			continue
+		}
+		// 查缓存（key 与 provider 绑定，源站/域名无关）。
+		key := f.cacheKey(in.SourceID, in.ID, provider)
+		if cached := f.cachedPath(key); cached != "" {
+			return cached, provider, nil
+		}
+		path, ok := f.tryProvider(ctx, provider, in, target, aliases, key)
+		f.record(provider, ok)
+		if ok && path != "" {
+			return path, provider, nil
+		}
+	}
+	return "", "", errors.New("外部头像源均未命中")
+}
+
+func (f *actorAvatarFallback) cacheKey(sourceID, id, provider string) string {
+	digest := sha256.Sum256([]byte(sourceID + "\x00" + id + "\x00" + provider))
+	return hex.EncodeToString(digest[:])
+}
+
+func (f *actorAvatarFallback) cachedPath(key string) string {
+	path := filepath.Join(f.directory, key+".img")
+	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+		return path
+	}
+	return ""
+}
+
+func (f *actorAvatarFallback) disabledThisSession(provider string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	stat := f.stats[provider]
+	return stat != nil && stat.total >= 4 && stat.fail*100 > stat.total*50
+}
+
+func (f *actorAvatarFallback) record(provider string, success bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	stat := f.stats[provider]
+	if stat == nil {
+		stat = &avatarFallbackStat{}
+		f.stats[provider] = stat
+	}
+	stat.total++
+	if !success {
+		stat.fail++
+	}
+}
+
+// tryProvider 单 provider 查询 + 严格匹配 + 下载缓存。成功返回 path。
+func (f *actorAvatarFallback) tryProvider(ctx context.Context, provider string, in actorAvatarFallbackInput, target string, aliases map[string]string, key string) (string, bool) {
+	ctx, cancel := context.WithTimeout(ctx, avatarFallbackProviderTimeout)
+	defer cancel()
+
+	candidates, err := f.candidates(ctx, provider, in, target)
+	if err != nil || len(candidates) == 0 {
+		return "", false
+	}
+	// 精确匹配：归一化后完全相等，或经别名映射后相等。多条命中视为失败。
+	matched := ""
+	hits := 0
+	for _, candidate := range candidates {
+		name := avatarNormalize(candidate.Name)
+		if canonical, ok := aliases[name]; ok {
+			name = canonical
+		}
+		if name == target && candidate.URL != "" {
+			hits++
+			matched = candidate.URL
+		}
+	}
+	if hits != 1 {
+		return "", false
+	}
+	data, err := f.download(ctx, matched, provider)
+	if err != nil {
+		return "", false
+	}
+	if err := os.MkdirAll(f.directory, 0700); err != nil {
+		return "", false
+	}
+	path := filepath.Join(f.directory, key+".img")
+	if err := writeNativeCacheFile(path, data); err != nil {
+		return "", false
+	}
+	return path, true
+}
+
+// candidates 各 provider 的候选查询。仅构造候选，匹配在 tryProvider 统一处理。
+func (f *actorAvatarFallback) candidates(ctx context.Context, provider string, in actorAvatarFallbackInput, target string) ([]actorAvatarCandidate, error) {
+	switch provider {
+	case "gfriends":
+		return f.gfriendsCandidates(ctx, target)
+	case "wikipedia":
+		return f.wikipediaCandidates(ctx, target)
+	case "theporndb":
+		return f.porndbCandidates(ctx, target, in.PorndbToken)
+	case "tmdb":
+		return f.tmdbCandidates(ctx, target, in.TMDBKey)
+	}
+	return nil, fmt.Errorf("未知头像源 %s", provider)
+}
+
+func (f *actorAvatarFallback) getJSON(ctx context.Context, endpoint, referer string, out any) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("User-Agent", UserAgent)
+	if referer != "" {
+		request.Header.Set("Referer", referer)
+	}
+	request.Header.Set("Accept", "application/json")
+	client := f.client
+	if client == nil {
+		client = http.DefaultClient
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("头像源 HTTP %d", response.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, avatarFallbackMaxBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(body) > avatarFallbackMaxBytes {
+		return errors.New("头像源响应过大")
+	}
+	return json.Unmarshal(body, out)
+}
+
+// gfriends：GitHub 头像库索引（名字 → 头像 raw URL）。
+func (f *actorAvatarFallback) gfriendsCandidates(ctx context.Context, target string) ([]actorAvatarCandidate, error) {
+	const indexURL = "https://raw.githubusercontent.com/gfriends/gfriends/master/index.json"
+	var rows []actorAvatarCandidate
+	if err := f.getJSON(ctx, indexURL, "https://github.com/", &rows); err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// wikipedia：维基百科 pageimages 缩略图。
+func (f *actorAvatarFallback) wikipediaCandidates(ctx context.Context, target string) ([]actorAvatarCandidate, error) {
+	endpoint := "https://zh.wikipedia.org/w/api.php?" + url.Values{
+		"action":       {"query"},
+		"format":       {"json"},
+		"prop":         {"pageimages"},
+		"piprop":       {"thumbnail"},
+		"pithumbsize":  {"320"},
+		"titles":       {target},
+		"redirects":    {"1"},
+	}.Encode()
+	var payload struct {
+		Query struct {
+			Pages map[string]struct {
+				Title     string `json:"title"`
+				Thumbnail struct {
+					Source string `json:"source"`
+				} `json:"thumbnail"`
+			} `json:"pages"`
+		} `json:"query"`
+	}
+	if err := f.getJSON(ctx, endpoint, "https://zh.wikipedia.org/", &payload); err != nil {
+		return nil, err
+	}
+	var out []actorAvatarCandidate
+	for _, page := range payload.Query.Pages {
+		if page.Thumbnail.Source != "" {
+			out = append(out, actorAvatarCandidate{Name: page.Title, URL: page.Thumbnail.Source})
+		}
+	}
+	return out, nil
+}
+
+// theporndb：按名字搜索演员，需要 Bearer Token。
+func (f *actorAvatarFallback) porndbCandidates(ctx context.Context, target, token string) ([]actorAvatarCandidate, error) {
+	if token == "" {
+		return nil, errors.New("未配置 ThePornDB Token")
+	}
+	endpoint := "https://api.theporndb.net/people?" + url.Values{"name": {target}}.Encode()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("User-Agent", UserAgent)
+	request.Header.Set("Accept", "application/json")
+	client := f.client
+	if client == nil {
+		client = http.DefaultClient
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("ThePornDB HTTP %d", response.StatusCode)
+	}
+	var rows []struct {
+		Name  string `json:"name"`
+		Image string `json:"image"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, avatarFallbackMaxBytes)).Decode(&rows); err != nil {
+		return nil, err
+	}
+	var out []actorAvatarCandidate
+	for _, row := range rows {
+		if row.Image != "" {
+			out = append(out, actorAvatarCandidate{Name: row.Name, URL: row.Image})
+		}
+	}
+	return out, nil
+}
+
+// tmdb：按名字搜索人物，需要 API Key。
+func (f *actorAvatarFallback) tmdbCandidates(ctx context.Context, target, apiKey string) ([]actorAvatarCandidate, error) {
+	if apiKey == "" {
+		return nil, errors.New("未配置 TMDB API Key")
+	}
+	endpoint := "https://api.themoviedb.org/3/search/person?" + url.Values{
+		"api_key": {apiKey},
+		"query":   {target},
+	}.Encode()
+	var payload struct {
+		Results []struct {
+			Name        string `json:"name"`
+			ProfilePath string `json:"profile_path"`
+		} `json:"results"`
+	}
+	if err := f.getJSON(ctx, endpoint, "https://www.themoviedb.org/", &payload); err != nil {
+		return nil, err
+	}
+	var out []actorAvatarCandidate
+	for _, row := range payload.Results {
+		if row.ProfilePath != "" {
+			out = append(out, actorAvatarCandidate{
+				Name: row.Name,
+				URL:  "https://image.tmdb.org/t/p/w342" + row.ProfilePath,
+			})
+		}
+	}
+	return out, nil
+}
+
+func (f *actorAvatarFallback) download(ctx context.Context, address, provider string) ([]byte, error) {
+	parsed, err := url.Parse(address)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Hostname() == "" {
+		return nil, errors.New("头像地址无效")
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("User-Agent", UserAgent)
+	request.Header.Set("Referer", f.referer(provider))
+	request.Header.Set("Accept", "image/webp,image/jpeg,image/png,image/gif,*/*;q=0.5")
+	client := f.client
+	if client == nil {
+		client = http.DefaultClient
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("头像下载 HTTP %d", response.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, avatarFallbackMaxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > avatarFallbackMaxBytes || !nativeIsCoverImage(data) {
+		return nil, errors.New("头像不是有效图片")
+	}
+	return data, nil
+}
+
+func (f *actorAvatarFallback) referer(provider string) string {
+	switch provider {
+	case "gfriends":
+		return "https://github.com/"
+	case "wikipedia":
+		return "https://zh.wikipedia.org/"
+	case "theporndb":
+		return "https://theporndb.net/"
+	case "tmdb":
+		return "https://www.themoviedb.org/"
+	}
+	return ""
+}
+
+// clear 清除所有外部头像回退缓存。
+func (f *actorAvatarFallback) clear() error {
+	entries, err := os.ReadDir(f.directory)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			_ = os.Remove(filepath.Join(f.directory, entry.Name()))
+		}
+	}
+	return nil
+}

@@ -157,6 +157,7 @@ abstract class AppRepository {
   }) async => throw AppFailure(tr('当前环境不支持投屏'));
   Future<CastStatus> castStatus() async => throw AppFailure(tr('当前环境不支持投屏'));
   Future<void> castControl(String command, {double position = 0}) async {}
+
   /// iOS 系统隔空播放：把片源转成本机流服务地址，交给系统 AVPlayer 播放。
   /// 返回可播放的局域网 URL 与标题。
   Future<({String url, String title})> airplayURL(
@@ -310,6 +311,19 @@ abstract class AppRepository {
   /// 演员头像：复用 native 图片缓存与 Referer/UA 桥，返回本机文件路径。
   Future<String> actressAvatar(Actress actress, {bool force = false}) async =>
       '';
+
+  /// 演员头像外部回退（可选装饰项，默认关闭）。
+  /// 仅在开关开 + 源站无头像 + 无缓存命中时调用；返回展示用 URL/path 与来源标记，
+  /// 不写回演员实体。失败返回空。
+  Future<({String path, String provider})> externalActorAvatar(
+    Actress actress, {
+    required Map<String, String> aliases,
+    required String tmdbKey,
+    required String porndbToken,
+  }) async => (path: '', provider: '');
+
+  /// 清除所有演员头像外部回退缓存。
+  Future<void> clearActorAvatarCache() async {}
 
   /// 演员作品分页。默认降级为按演员名搜索。
   Future<ActressWorks> actressWorks(
@@ -1320,6 +1334,35 @@ class NativeRepository extends AppRepository {
       'force': force,
     });
     return result['path']?.toString() ?? '';
+  }
+
+  @override
+  Future<({String path, String provider})> externalActorAvatar(
+    Actress actress, {
+    required Map<String, String> aliases,
+    required String tmdbKey,
+    required String porndbToken,
+  }) async {
+    try {
+      final result = await _call({
+        'action': 'externalActorAvatar',
+        'actress': actress.toJson(),
+        'aliases': aliases,
+        'tmdbKey': tmdbKey,
+        'porndbToken': porndbToken,
+      });
+      return (
+        path: result['path']?.toString() ?? '',
+        provider: result['provider']?.toString() ?? '',
+      );
+    } catch (_) {
+      return (path: '', provider: '');
+    }
+  }
+
+  @override
+  Future<void> clearActorAvatarCache() async {
+    await _call({'action': 'clearActorAvatarCache'});
   }
 
   @override

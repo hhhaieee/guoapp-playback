@@ -612,6 +612,26 @@ class LocalStore extends ChangeNotifier {
   Future<void> setThePornDbToken(String value) =>
       _setting('thePornDbToken', value.trim());
 
+  /// 演员头像外部回退开关。默认关闭；首次安装/升级老版本一律视为关闭。
+  bool get actorAvatarFallback => _flag('actorAvatarFallback', false);
+  Future<void> setActorAvatarFallback(bool value) =>
+      _setting('actorAvatarFallback', value);
+
+  /// 用户手动纠正的演员别名映射（原名 → 规范名），仅存本机。
+  Map<String, String> get actorAliasOverrides => _map(
+    _settings['actorAliasOverrides'],
+  ).map((key, value) => MapEntry(key.toString(), value.toString()));
+
+  Future<void> setActorAliasOverride(String original, String canonical) async {
+    final overrides = {...actorAliasOverrides};
+    if (canonical.trim().isEmpty) {
+      overrides.remove(original);
+    } else {
+      overrides[original] = canonical.trim();
+    }
+    await _setting('actorAliasOverrides', overrides);
+  }
+
   /// 聚合搜索：一次搜索所有可用站源并汇总结果。
   bool get aggregateSearch => _flag('aggregateSearch', false);
 
@@ -628,7 +648,8 @@ class LocalStore extends ChangeNotifier {
   Future<void> setPlayerEncodingMode(String value) =>
       _setting('playerEncodingMode', value);
   String get customPlayerTemplate =>
-      _settings['customPlayerTemplate'] as String? ?? 'myplayer://play?url={url}';
+      _settings['customPlayerTemplate'] as String? ??
+      'myplayer://play?url={url}';
   Future<void> setCustomPlayerTemplate(String value) =>
       _setting('customPlayerTemplate', value);
 

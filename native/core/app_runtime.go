@@ -104,6 +104,9 @@ type nativeInput struct {
 	PrebufferMB     int                     `json:"prebufferMB"`
 	Actress         Actress                 `json:"actress"`
 	Filter          string                  `json:"filter"`
+	Aliases         map[string]string       `json:"aliases"`
+	TMDBKey         string                  `json:"tmdbKey"`
+	PorndbToken     string                  `json:"porndbToken"`
 }
 
 type nativeCatalogResult struct {
@@ -156,6 +159,7 @@ type nativeEngine struct {
 	recommendations     map[string]nativeRecommendationState
 	catalogSaveError    error
 	covers              *nativeCoverCache
+	actorAvatars        *actorAvatarFallback
 	stream              *nativeStreamServer
 	cast                nativeCast
 	playbacks           map[string]nativePlaybackChoice
@@ -290,6 +294,7 @@ func newNativeEngine(directory, cache, downloads string) (*nativeEngine, error) 
 	d.loadRankingCache()
 	engine.loadCatalogCache()
 	engine.covers = newNativeCoverCache(cache, d)
+	engine.actorAvatars = newActorAvatarFallback(cache, d.client)
 	engine.downloads = newNativeDownloads(engine)
 	return engine, nil
 }
@@ -496,6 +501,13 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.nativeActressWorks(ctx, input)
 	case "actressAvatar":
 		return engine.nativeActressAvatar(ctx, input)
+	case "externalActorAvatar":
+		return engine.nativeExternalActorAvatar(ctx, input)
+	case "clearActorAvatarCache":
+		if err := engine.actorAvatars.clear(); err != nil {
+			return nil, err
+		}
+		return true, nil
 	case "seasons":
 		return engine.nativeSeasons(ctx, input.Drama)
 	case "metadata":
@@ -769,6 +781,25 @@ func (engine *nativeEngine) nativeActressAvatar(ctx context.Context, input nativ
 		return nil, err
 	}
 	return map[string]any{"path": path}, nil
+}
+
+// nativeExternalActorAvatar 外部头像回退（装饰项）。开关、画像缺失判断在客户端；
+// 这里只做顺序查询、严格匹配、独立缓存，返回展示用 path 与 provider 标记。
+func (engine *nativeEngine) nativeExternalActorAvatar(ctx context.Context, input nativeInput) (any, error) {
+	actress := input.Actress
+	in := actorAvatarFallbackInput{
+		SourceID:    actress.SourceID,
+		ID:          actress.ID,
+		Name:        actress.Name,
+		Aliases:     input.Aliases,
+		TMDBKey:     input.TMDBKey,
+		PorndbToken: input.PorndbToken,
+	}
+	path, provider, err := engine.actorAvatars.lookup(ctx, in)
+	if err != nil {
+		return map[string]any{"path": "", "provider": ""}, err
+	}
+	return map[string]any{"path": path, "provider": provider}, nil
 }
 
 func (engine *nativeEngine) nativeResolve(ctx context.Context, input nativeInput) (nativePlan, error) {

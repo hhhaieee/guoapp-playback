@@ -389,6 +389,26 @@ void main() {
     });
   });
 
+  group('演员头像回退设置', () {
+    test('开关默认关闭，并可持久化', () async {
+      final store = await _open();
+      expect(store.actorAvatarFallback, isFalse);
+      await store.setActorAvatarFallback(true);
+      expect((await restartStore(store)).actorAvatarFallback, isTrue);
+    });
+
+    test('别名纠正可增删，且不进备份', () async {
+      final store = await _open();
+      expect(store.actorAliasOverrides, isEmpty);
+      await store.setActorAliasOverride('瀬戸 環奈', '濑户环奈');
+      expect(store.actorAliasOverrides['瀬戸 環奈'], '濑户环奈');
+      final backup = await store.exportBackup();
+      expect(backup, isNot(contains('濑户环奈')));
+      await store.setActorAliasOverride('瀬戸 環奈', '');
+      expect(store.actorAliasOverrides, isEmpty);
+    });
+  });
+
   group('backup', () {
     test('a round trip restores records and settings', () async {
       final store = await _open({'plugin_secret': 'stays-local'});

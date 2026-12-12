@@ -74,7 +74,7 @@ class CastRow extends StatelessWidget {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        ActorAvatar(actress: actress, size: 48),
+                        ActorAvatar(actress: actress, size: 48, store: store),
                         const SizedBox(height: 6),
                         SizedBox(
                           width: 64,

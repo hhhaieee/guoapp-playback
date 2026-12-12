@@ -29,8 +29,8 @@ void main() {
 
   group('名字归一化（只用于搜索/显示，不参与身份）', () {
     test('去首尾空格与全角转半角', () {
-      expect(normalizeActorName('  瀬戸　環奈  '), '濑户 环奈');
-      expect(normalizeActorName('ＡＢＣ　１２３'), 'ABC 123');
+      expect(normalizeActorName('  瀬戸　環奈  '), '濑户环奈');
+      expect(normalizeActorName('ＡＢＣ　１２３'), 'ABC123');
     });
 
     test('去括号内容', () {
@@ -51,6 +51,20 @@ void main() {
         normalizeActorName(simplified.name),
       );
       expect(traditional.key, isNot(simplified.key));
+    });
+  });
+
+  group('别名表合并', () {
+    test('用户纠正优先于内置表，且 key/value 都归一化', () async {
+      final merged = await resolveActorAliases({'瀬戸 環奈': 'foo'});
+      expect(merged['濑户环奈'], 'foo');
+      expect(merged.containsKey('濑户 环奈'), isFalse);
+    });
+
+    test('内置表加载失败时返回空表而非抛异常', () async {
+      // resolveActorAliases 对空 overrides 也应能返回（内置表存在则非空）。
+      final merged = await resolveActorAliases({});
+      expect(merged, isA<Map<String, String>>());
     });
   });
 

@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+
 import 'models.dart';
 
 /// 演员条目。
@@ -122,5 +126,38 @@ String normalizeActorName(String value) {
     '趙': '赵',
   };
   text = text.split('').map((char) => simplified[char] ?? char).join();
-  return text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  // 去空格（规格：去空格）：删除所有空白字符，而非仅合并。
+  return text.replaceAll(RegExp(r'\s'), '');
+}
+
+Map<String, String>? _builtinAliases;
+
+/// 加载内置别名表（资源文件），key/value 都做归一化。失败返回空表。
+Future<Map<String, String>> loadBuiltinActorAliases() async {
+  final cached = _builtinAliases;
+  if (cached != null) return cached;
+  try {
+    final raw = await rootBundle.loadString('assets/actor_aliases.json');
+    final decoded = jsonDecode(raw) as Map<String, dynamic>;
+    final aliases = <String, String>{};
+    decoded.forEach((key, value) {
+      aliases[normalizeActorName(key)] = normalizeActorName(value.toString());
+    });
+    _builtinAliases = aliases;
+    return aliases;
+  } catch (_) {
+    _builtinAliases = const {};
+    return const {};
+  }
+}
+
+/// 合并别名表：内置 + 用户纠正（用户优先）。key/value 都归一化。
+Future<Map<String, String>> resolveActorAliases(
+  Map<String, String> overrides,
+) async {
+  final merged = {...await loadBuiltinActorAliases()};
+  overrides.forEach((key, value) {
+    merged[normalizeActorName(key)] = normalizeActorName(value);
+  });
+  return merged;
 }
