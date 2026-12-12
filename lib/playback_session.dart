@@ -1594,25 +1594,27 @@ class PlaybackSession extends ChangeNotifier {
       unawaited(play(_index));
       return;
     }
-    if (explicit) {
-      // 明确目标：用幂等的 play()/pause() 直达目标态，不依赖陈旧状态翻转。
-      // 已在目标态则无副作用，确保画中画点「播放」一次即真正出声。
-      if (target && _staleAudio) {
-        _staleAudio = false;
-        final position = player.state.position;
-        if (player.state.duration > Duration.zero && position > Duration.zero) {
-          unawaited(
-            player
-                .seek(position)
-                .then((_) => player.play())
-                .catchError((Object _) {}),
-          );
-        } else {
-          unawaited(player.play());
-        }
-      } else {
-        unawaited(target ? player.play() : player.pause());
-      }
+    if (explicit && target) {
+      // 画中画点「播放」明确意图。音频被其他 App 打断后，mpv 常处于「假播放」：
+      // state.playing 仍为 true 但音频输出已停。此时幂等 play() 不会重建音频链路，
+      // 表现为「图标变了但没声音」，必须像用户手动那样 pause→play 一次才真正出声。
+      // 用 pause()→play() 序列在同一处完成，一次点按即可恢复，无需再点暂停/播放。
+      _staleAudio = false;
+      final position = player.state.position;
+      final hasPosition = player.state.duration > Duration.zero && position > Duration.zero;
+      unawaited(() async {
+        try {
+          // 先真正停掉，留极短间隔让 mpv 释放音频设备，再恢复重建音频链路。
+          // 间隔模拟用户手动「暂停→播放」的反应时间，太短可能重建不彻底。
+          await player.pause();
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          if (hasPosition) await player.seek(position);
+          await player.play();
+        } catch (_) {}
+      }());
+    } else if (explicit) {
+      // 画中画点「暂停」：明确暂停即可，幂等。
+      unawaited(player.pause());
     } else if (target && _staleAudio) {
       _staleAudio = false;
       final position = player.state.position;
