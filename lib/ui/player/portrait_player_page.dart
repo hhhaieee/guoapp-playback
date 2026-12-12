@@ -225,7 +225,11 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             _dragging ||
             _session.paused ||
             _session.error != null ||
-            _session.loading && !_quietSwitch);
+            // 加载中（含上下滑切集后一直转圈、加载不出来）强制显示菜单：
+            // 此时点屏走的 togglePlayback 因 !ready 直接返回、无法唤醒菜单，
+            // 若菜单再随 _idle/_quietSwitch 隐藏就会「没返回也无法唤醒」。
+            // 不再受 _quietSwitch 限制，保证加载态始终有返回/选集入口。
+            _session.loading);
   }
 
   void _lock() {
