@@ -326,13 +326,15 @@ abstract class AppRepository {
   Future<void> clearActorAvatarCache() async {}
 
   /// 演员作品分页。默认降级为按演员名搜索。
+  /// source 为站源 id（如 missav），与演员自身 sourceId（演员 slug）不是一回事。
   Future<ActressWorks> actressWorks(
     Actress actress,
     int page, {
+    String source = '',
     String filter = '',
   }) async {
     final result = await catalog(
-      actress.sourceId,
+      source.isNotEmpty ? source : actress.sourceId,
       page: page,
       query: normalizeActorName(actress.name),
     );
@@ -1369,20 +1371,25 @@ class NativeRepository extends AppRepository {
   Future<ActressWorks> actressWorks(
     Actress actress,
     int page, {
+    String source = '',
     String filter = '',
   }) async {
+    // source 必须是站源 id（如 missav），不能用演员 slug（actress.sourceId）。
+    // 演员身份键里的 sourceId 是演员 slug，传给 native 会定位不到站源，
+    // 导致「请选择有效站源」→ 被 catch 后 UI 误显示为「该源暂不支持按演员浏览」。
+    final worksSource = source.isNotEmpty ? source : actress.sourceId;
     try {
       final result = await _call({
         'action': 'actressWorks',
-        'source': actress.sourceId,
+        'source': worksSource,
         'actress': actress.toJson(),
         'page': page,
         'filter': filter,
       });
       return ActressWorks.fromJson(result);
     } catch (_) {
-      // 站源未实现演员作品接口：降级为按名字搜索。
-      return super.actressWorks(actress, page, filter: filter);
+      // 站源未实现演员作品接口：降级为按名字搜索（用真实站源 id 检索）。
+      return super.actressWorks(actress, page, source: worksSource, filter: filter);
     }
   }
 

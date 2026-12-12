@@ -786,6 +786,8 @@ func (engine *nativeEngine) nativeActressWorks(ctx context.Context, input native
 	if actress.SourceID == "" {
 		actress.SourceID = source
 	}
+	// 兼容旧缓存/旧版本落库的解码 slug：模块要求 %XX 编码，这里做幂等规范化。
+	actress = normalizeActressForWorks(actress)
 	items, more, degraded, warning, err := sourceProvider.ActressWorks(ctx, actress, input.Page, input.Filter)
 	rows := make([]LibraryDrama, 0, len(items))
 	for _, drama := range items {

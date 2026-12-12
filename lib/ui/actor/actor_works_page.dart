@@ -42,10 +42,15 @@ class ActorWorksPage extends StatefulWidget {
     required this.actress,
     required this.sourceName,
     required this.store,
+    this.source = '',
   });
   final Actress actress;
   final String sourceName;
   final LocalStore store;
+
+  /// 真实站源 id（如 missav），与 actress.sourceId（演员 slug）不同。
+  /// native 定位站源要用它，不能用演员 slug。
+  final String source;
 
   @override
   State<ActorWorksPage> createState() => _ActorWorksPageState();
@@ -155,6 +160,7 @@ class _ActorWorksPageState extends State<ActorWorksPage> {
       final result = await _repository.actressWorks(
         widget.actress,
         page,
+        source: widget.source,
         filter: _filter,
       );
       if (!mounted) return;

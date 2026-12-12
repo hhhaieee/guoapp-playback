@@ -15,10 +15,14 @@ class CastRow extends StatelessWidget {
     required this.actresses,
     required this.sourceName,
     required this.store,
+    this.source = '',
   });
   final List<Actress> actresses;
   final String sourceName;
   final LocalStore store;
+
+  /// 真实站源 id（如 missav），用于演员作品页定位站源。
+  final String source;
 
   @override
   Widget build(BuildContext context) {
@@ -69,6 +73,7 @@ class CastRow extends StatelessWidget {
                         actress: actress,
                         sourceName: sourceName,
                         store: store,
+                        source: source,
                       ),
                     ),
                     child: Column(
