@@ -453,6 +453,13 @@ class _RecommendPageState extends State<RecommendPage> {
             PageView.builder(
               controller: _pages,
               scrollDirection: Axis.vertical,
+              // 全屏播放时禁用外层换剧滑动：全屏播放器内部有自己的切集 PageView，
+              // 锁屏时内层切集被置为 NeverScrollable，滑动手势会穿透到本外层
+              // 触发切到下一部剧。全屏期间一律不换剧（未锁屏时切集由内层处理，
+              // 锁屏时内外都不响应），退出全屏后恢复上滑换剧。
+              physics: _fullscreen
+                  ? const NeverScrollableScrollPhysics()
+                  : null,
               itemCount: _items.length,
               onPageChanged: _onPageChanged,
               itemBuilder: (context, index) => _FeedCell(
