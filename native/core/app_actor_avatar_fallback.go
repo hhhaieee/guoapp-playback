@@ -56,7 +56,8 @@ type actorAvatarFallback struct {
 
 func newActorAvatarFallback(directory string, client *http.Client) *actorAvatarFallback {
 	return &actorAvatarFallback{
-		directory: filepath.Join(directory, "actor-avatars-v1"),
+		// v2：2.0.161 的别名表污染把错误头像写进了 v1 缓存，换代令其失效。
+		directory: filepath.Join(directory, "actor-avatars-v2"),
 		client:    client,
 		stats:     map[string]*avatarFallbackStat{},
 	}
@@ -175,10 +176,22 @@ func (f *actorAvatarFallback) lookup(ctx context.Context, in actorAvatarFallback
 	return "", "", errors.New("外部头像源均未命中")
 }
 
+// avatarOwnNames 返回「属于当前演员自己」的名字：主名 + 模块别名。
+// 这些才是该演员的等价写法，可安全用于匹配。
+// 注意：全局别名表（in.Aliases）不属于这里——它是所有演员共享的字典，
+// 直接展开会让每个演员都命中字典里的每一个名字（曾导致所有演员显示同一张头像）。
+func avatarOwnNames(in actorAvatarFallbackInput) []string {
+	out := []string{in.Name}
+	out = append(out, in.NameAliases...)
+	return out
+}
+
 // avatarNameSet 构造演员的所有等价名字（归一化后集合）。任一等价名与外部候选相等即命中。
-// 来源：主名、模块别名、用户/内置别名表的 key 与 value；每个名字还展开「去括号内的各段」变体。
-// 这样「枫可怜 (田中柠檬)」「楓カレン (田中レモン)」「椎名由奈/椎名ゆな」这类写法差异
-// 只要信息出现在任一名或别名里，就能命中，而不是逐演员补映射。
+// 来源仅限「当前演员自己」的名字：主名 + 模块别名 + 各自括号内的片段。
+//
+// 全局别名表（in.Aliases：原名→规范名）按「字典」方式使用：只有当演员自己的某个名字
+// 归一化后命中表里的 key，才把对应 value（规范名）补进集合；绝不展开整张表。
+// 否则字典里的每个名字都会变成每个演员的 target，导致所有演员命中同一张头像。
 func avatarNameSet(in actorAvatarFallbackInput) map[string]bool {
 	set := map[string]bool{}
 	add := func(raw string) {
@@ -189,19 +202,36 @@ func avatarNameSet(in actorAvatarFallbackInput) map[string]bool {
 			}
 		}
 	}
-	add(in.Name)
-	for _, alias := range in.NameAliases {
-		add(alias)
+	// 1) 只加入演员自己的名字。
+	for _, name := range avatarOwnNames(in) {
+		add(name)
+	}
+	// 2) 别名表只做「key 命中→补 value」的单次翻译，不展开整张表。
+	//    快照自身集合再判断，避免表内 value 链式触发二次翻译。
+	own := make(map[string]bool, len(set))
+	for name := range set {
+		own[name] = true
 	}
 	for key, value := range in.Aliases {
-		add(key)
-		add(value)
+		if own[avatarNormalize(key)] {
+			add(value)
+		}
 	}
 	return set
 }
 
+// avatarMaxSearchTerms 限制查询类 provider 的搜索词数量。
+// 真正导致卡顿的是旧版把全局别名表整体展开成 30+ 词；模块自己的别名通常仅 1-2 个。
+// 封顶 6 足以覆盖「主名 + 2 个原名 + 各自括号片段」，再配合固定预算杜绝慢卡。
+const avatarMaxSearchTerms = 6
+
+// avatarQueryBudget 是查询类 provider（Wikipedia/TMDB/PornDB）查询所有搜索词的共享预算。
+// 旧版按 len(searchTerms)*5s 放大，30 词就是 150s —— 详情页严重卡顿的根因之一。
+const avatarQueryBudget = 10 * time.Second
+
 // avatarSearchTerms 返回查询类 provider（Wikipedia/TMDB/PornDB）要逐个搜索的原始名字。
-// 用别名分别搜索，才能让「主名=中文译名、别名=日文原名」这类演员在只认原名的资料源里命中。
+// 只用「当前演员自己」的名字（主名+模块别名），不展开全局别名表——后者曾让每个演员
+// 搜遍字典里的所有名字，既是卡顿来源，也是错误命中来源。
 func avatarSearchTerms(in actorAvatarFallbackInput) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -213,14 +243,16 @@ func avatarSearchTerms(in actorAvatarFallbackInput) []string {
 			}
 			seen[v] = true
 			out = append(out, v)
+			if len(out) >= avatarMaxSearchTerms {
+				return
+			}
 		}
 	}
-	add(in.Name)
-	for _, alias := range in.NameAliases {
-		add(alias)
-	}
-	for key := range in.Aliases {
-		add(key)
+	for _, name := range avatarOwnNames(in) {
+		add(name)
+		if len(out) >= avatarMaxSearchTerms {
+			break
+		}
 	}
 	return out
 }
@@ -288,8 +320,8 @@ func (f *actorAvatarFallback) tryProvider(ctx context.Context, provider string, 
 	if provider == "gfriends" {
 		budget = gfriendsIndexTimeout + avatarFallbackProviderTimeout
 	} else if len(searchTerms) > 1 {
-		// 查询类 provider 要逐个名字搜索，按名字数放宽预算（每个名字一次请求）。
-		budget = time.Duration(len(searchTerms)) * avatarFallbackProviderTimeout
+		// 查询类 provider 多词共享一个固定预算，与词数无关，杜绝慢卡。
+		budget = avatarQueryBudget
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()

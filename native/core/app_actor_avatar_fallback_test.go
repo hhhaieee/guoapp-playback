@@ -349,3 +349,59 @@ func TestAvatarSearchTerms(t *testing.T) {
 		}
 	}
 }
+
+// 回归：全局别名表绝不能泄漏成「每个演员」的匹配目标。
+// 2.0.161 曾把整张表展开，导致古东まりこ/椎名由奈/彩月七绪都命中
+// 字典里的「河北彩花」，显示同一张头像。这里锁死隔离性。
+func TestAliasTableDoesNotLeakAcrossActresses(t *testing.T) {
+	globalAliases := map[string]string{
+		"セト カンナ": "濑户环奈",
+		"瀬戸環奈":   "濑户环奈",
+		"河北彩花":   "河北彩花",
+	}
+
+	actors := []actorAvatarFallbackInput{
+		{Name: "古东まりこ"},
+		{Name: "椎名由奈", NameAliases: []string{"椎名ゆな"}},
+		{Name: "彩月七绪"},
+	}
+	for _, in := range actors {
+		set := avatarNameSet(in)
+		// 别名表里的规范名不应成为这些演员的目标。
+		for _, leak := range []string{"濑户环奈", "河北彩花"} {
+			if set[leak] {
+				t.Errorf("actor %q 的等价名集合泄漏了别名表项 %q: %v", in.Name, leak, set)
+			}
+		}
+		// 演员自己的名字必须保留。
+		if !set[avatarNormalize(in.Name)] {
+			t.Errorf("actor %q 自己的名字丢失: %v", in.Name, set)
+		}
+	}
+
+	// 只有当演员自己的名字命中别名表 key 时，才补入对应规范名。
+	match := actorAvatarFallbackInput{Name: "瀬戸環奈", Aliases: globalAliases}
+	if got := avatarNameSet(match); !got[avatarNormalize("濑户环奈")] {
+		t.Errorf("命中别名表 key 后应补入规范名，got %v", got)
+	}
+}
+
+// 回归：搜索词同样不能包含别名表里的其他演员名字，且必须封顶。
+func TestSearchTermsIsolatedAndCapped(t *testing.T) {
+	globalAliases := map[string]string{
+		"セト カンナ": "濑户环奈", "河北彩花": "河北彩花",
+		"もりやまゆい": "森山由衣", "森山 由衣": "森山由衣",
+	}
+	in := actorAvatarFallbackInput{Name: "古东まりこ", Aliases: globalAliases}
+	terms := avatarSearchTerms(in)
+	for _, term := range terms {
+		for _, leak := range []string{"濑户环奈", "河北彩花", "森山由衣"} {
+			if term == leak {
+				t.Errorf("搜索词泄漏了别名表项 %q: %v", leak, terms)
+			}
+		}
+	}
+	if len(terms) > avatarMaxSearchTerms {
+		t.Errorf("搜索词 %d 超过上限 %d: %v", len(terms), avatarMaxSearchTerms, terms)
+	}
+}
