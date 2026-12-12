@@ -90,6 +90,10 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   Timer? _idleTimer;
   bool _idle = false;
   bool _quietSwitch = false;
+  /// 推荐沉浸刷剧：菜单是否由用户主动点屏呼出。
+  /// 切剧/加载/切集都不自动置位，保证上下滑剧全程纯净画面。
+  bool _feedChromeVisible = false;
+  Timer? _feedChromeTimer;
   late bool _lastPaused = _session.paused;
   late int _lastIndex = _session.index;
   bool _immersive = false;
@@ -121,6 +125,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     _hintTimer?.cancel();
     _seekTimer?.cancel();
     _idleTimer?.cancel();
+    _feedChromeTimer?.cancel();
     if (_immersive) {
       unawaited(
         SystemChrome.setEnabledSystemUIMode(
@@ -186,22 +191,42 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   /// 常规播放器不受影响（仍走 togglePlayback）。
   void _feedTap() {
     if (!_chromeShown) {
-      // 必须包在 setState 里重建：_wake 只把 _idle 置 false，不触发 rebuild，
-      // 否则第一下点屏幕菜单不会显示，第二下才因 _chromeShown 变 true 而暂停。
-      setState(_wake);
+      // 沉浸刷剧：只有用户主动点屏才呼出菜单，并延时自动收起。
+      // 必须包在 setState 里重建，否则第一下点屏不会显示菜单。
+      setState(() {
+        _feedChromeVisible = true;
+      });
+      _armFeedChromeHide();
       return;
     }
     _session.togglePlayback();
+    // 点屏操作后续约菜单继续保持可见，交给 idle 计时自然收起。
+    _armFeedChromeHide();
   }
 
-  bool get _chromeShown =>
-      !_session.locked &&
-      (!_session.store.playbackPreferences.autoHideControls ||
-          !_idle ||
-          _dragging ||
-          _session.paused ||
-          _session.error != null ||
-          _session.loading && !_quietSwitch);
+  /// 呼出菜单后延时收起（沉浸刷剧专用，不触碰常规播放器的 _wake/_idle 逻辑）。
+  void _armFeedChromeHide() {
+    _feedChromeTimer?.cancel();
+    _feedChromeTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _feedChromeVisible = false);
+    });
+  }
+
+  bool get _chromeShown {
+    if (widget.feedMode) {
+      // 沉浸刷剧：菜单完全由用户主动点屏（_feedChromeVisible）驱动。
+      // 切剧（新 PlaybackPage initState）、加载、静默切集都不再自动弹菜单；
+      // 仅在出错时保留菜单以暴露重试等入口。
+      return !_session.locked && (_feedChromeVisible || _session.error != null);
+    }
+    return !_session.locked &&
+        (!_session.store.playbackPreferences.autoHideControls ||
+            !_idle ||
+            _dragging ||
+            _session.paused ||
+            _session.error != null ||
+            _session.loading && !_quietSwitch);
+  }
 
   void _lock() {
     if (_holding) _pressEnd();
