@@ -90,6 +90,10 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   Timer? _idleTimer;
   bool _idle = false;
   bool _quietSwitch = false;
+  /// 手动切集加载超过 3 秒才显示独立返回键：避免短暂加载时返回键闪现。
+  Timer? _loadingBackTimer;
+  bool _showLoadingBack = false;
+  bool _lastLoading = false;
   /// 推荐沉浸刷剧：菜单是否由用户主动点屏呼出。
   /// 切剧/加载/切集都不自动置位，保证上下滑剧全程纯净画面。
   bool _feedChromeVisible = false;
@@ -126,6 +130,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     _seekTimer?.cancel();
     _idleTimer?.cancel();
     _feedChromeTimer?.cancel();
+    _loadingBackTimer?.cancel();
     if (_immersive) {
       unawaited(
         SystemChrome.setEnabledSystemUIMode(
@@ -225,11 +230,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             _dragging ||
             _session.paused ||
             _session.error != null ||
-            // 加载中（含上下滑切集后一直转圈、加载不出来）强制显示菜单：
-            // 此时点屏走的 togglePlayback 因 !ready 直接返回、无法唤醒菜单，
-            // 若菜单再随 _idle/_quietSwitch 隐藏就会「没返回也无法唤醒」。
-            // 不再受 _quietSwitch 限制，保证加载态始终有返回/选集入口。
-            _session.loading);
+            _session.loading && !_quietSwitch);
   }
 
   void _lock() {
@@ -287,7 +288,38 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         _wake();
       }
     }
+    _syncLoadingBackTimer(forceRestart: switched);
     if (mounted) setState(() {});
+  }
+
+  /// 手动切集加载超过 3 秒才显示独立返回键。
+  /// 短暂加载（<3s）不显示，避免返回键闪现破坏画面；
+  /// 真正卡住（一直转圈）时才出现一个返回键保证可退出。
+  void _syncLoadingBackTimer({bool forceRestart = false}) {
+    if (widget.feedMode) return; // 沉浸刷剧有自己的顶栏，不参与。
+    final loading = _session.loading;
+    if (!loading) {
+      // 未在加载（含加载完成/出错）：取消计时并复位。
+      if (_loadingBackTimer != null || _showLoadingBack) {
+        _loadingBackTimer?.cancel();
+        _loadingBackTimer = null;
+        _showLoadingBack = false;
+      }
+      _lastLoading = false;
+      return;
+    }
+    // 刚进入加载，或切到了新的一集：重新计时 3 秒。
+    if (forceRestart || !_lastLoading) {
+      _loadingBackTimer?.cancel();
+      _showLoadingBack = false;
+      _loadingBackTimer = Timer(const Duration(seconds: 3), () {
+        _loadingBackTimer = null;
+        if (mounted && _session.loading && !_showLoadingBack) {
+          setState(() => _showLoadingBack = true);
+        }
+      });
+    }
+    _lastLoading = true;
   }
 
   void _endSeek() {
@@ -567,6 +599,41 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                     onUnlock: _unlock,
                     onBlocked: () => _say(tr('已锁定，点击锁图标解锁')),
                   ),
+                  // 手动上下滑切集、加载超过 3 秒仍出不来且菜单已隐藏时，
+                  // 单独保留一个返回键。短暂加载不显示，避免闪现破坏画面。
+                  // 不弹出整条菜单，但保证卡住时仍能退出。
+                  // 非刷剧（feedMode 有自己的顶栏）、锁定、菜单可见时不显示。
+                  if (!widget.feedMode)
+                    Positioned(
+                      top: _bars.top + 6,
+                      left: _bars.left + 12,
+                      child: IgnorePointer(
+                        ignoring: !_showLoadingBack || _chromeShown || _session.locked,
+                        child: AnimatedOpacity(
+                          opacity:
+                              _showLoadingBack &&
+                                      !_chromeShown &&
+                                      !_session.locked
+                                  ? 1
+                                  : 0,
+                          duration: Motion.of(context, Motion.short),
+                          child: Material(
+                            color: const Color(0x66000000),
+                            shape: const CircleBorder(),
+                            clipBehavior: Clip.antiAlias,
+                            child: IconButton(
+                              onPressed: _back,
+                              icon: const Icon(Icons.arrow_back_rounded),
+                              color: Colors.white,
+                              tooltip: tr('返回'),
+                              style: IconButton.styleFrom(
+                                fixedSize: const Size.square(44),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   IgnorePointer(
                     child: AnimatedOpacity(
                       opacity: _sheets > 0 ? 1 : 0,
