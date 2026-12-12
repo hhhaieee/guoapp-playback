@@ -128,11 +128,16 @@ type jsURL struct {
 	Host     string `json:"host"`
 	Hostname string `json:"hostname"`
 	Port     string `json:"port"`
-	Path     string `json:"path"`
-	Query    string `json:"query"`
-	Fragment string `json:"fragment"`
-	UserInfo bool   `json:"userInfo"`
-	Href     string `json:"href"`
+	// Path 保留 URL 里的百分号编码（如 /cn/actresses/%E6%9E%AB...）。
+	// Go 的 url.URL.Path 会自动 percent-decode，导致站源按 %XX 匹配 slug 的正则失效
+	// （演员链接解码成汉字后匹配不上，主演阵容为空）。这里改用 EscapedPath 保持原始编码。
+	// 需要解码值的模块可读 DecodedPath。
+	Path        string `json:"path"`
+	DecodedPath string `json:"decodedPath"`
+	Query       string `json:"query"`
+	Fragment    string `json:"fragment"`
+	UserInfo    bool   `json:"userInfo"`
+	Href        string `json:"href"`
 }
 
 type jsCredentials struct {
@@ -552,7 +557,8 @@ func parseModuleURL(raw string) (jsURL, error) {
 		return jsURL{}, errors.New("地址无效")
 	}
 	return jsURL{Scheme: address.Scheme, Host: address.Host, Hostname: address.Hostname(), Port: address.Port(),
-		Path: address.Path, Query: address.RawQuery, Fragment: address.Fragment, UserInfo: address.User != nil, Href: address.String()}, nil
+		Path: address.EscapedPath(), DecodedPath: address.Path, Query: address.RawQuery, Fragment: address.Fragment,
+		UserInfo: address.User != nil, Href: address.String()}, nil
 }
 
 func (p *jsProvider) allowedAddress(raw string) error {
