@@ -398,6 +398,21 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
   }
 
   func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
+    if playing {
+      // 画中画点「播放」时重新激活音频会话：被其他 App 的音频打断后系统会
+      // deactivate 本会话，此时即便 Dart 的 player.play() 恢复 mpv，音频输出
+      // 仍是停的，用户感知为「点了没反应」。主动抢回会话确保这次点按真正出声。
+      let session = AVAudioSession.sharedInstance()
+      try? session.setCategory(.playback, mode: .moviePlayback)
+      try? session.setActive(true)
+    }
+    // 同步原生播放态并刷新控件：打断时 audioSessionInterrupted 已把它置为
+    // false，若不在这里同步，Dart 下一次 update 会发现状态未变而不下发，
+    // 图标会卡在旧态。点按后直接对齐，保证图标与真实意图一致。
+    if self.playing != playing {
+      self.playing = playing
+      controller.invalidatePlaybackState()
+    }
     channel.invokeMethod("pictureInPictureAction", arguments: ["action": playing ? "play" : "pause"])
   }
 

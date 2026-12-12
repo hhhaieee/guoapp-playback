@@ -248,9 +248,11 @@ class _PlaybackPageState extends State<PlaybackPage> {
   void _action(String action, [double? seconds]) {
     switch (action) {
       case 'play':
-        if (!_session.player.state.playing) _session.togglePlayback();
+        // 画中画点播放用明确目标：音频打断后底层播放态可能陈旧为 true，
+        // 旧守卫会吞掉 play；togglePlayback(wantPlaying: true) 幂等确保播放。
+        _session.togglePlayback(wantPlaying: true);
       case 'pause':
-        if (_session.player.state.playing) _session.togglePlayback();
+        _session.togglePlayback(wantPlaying: false);
       case 'toggle':
         _session.togglePlayback();
       case 'previous':

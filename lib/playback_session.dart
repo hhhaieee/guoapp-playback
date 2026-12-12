@@ -1566,12 +1566,20 @@ class PlaybackSession extends ChangeNotifier {
     return true;
   }
 
-  void togglePlayback() {
+  /// 切换播放/暂停。[wantPlaying] 传入时按明确目标播放或暂停（画中画、系统
+  /// 打断恢复等外部明确意图使用），不再依赖可能陈旧的 [player.state.playing]
+  /// 翻转：音频会话被其他 App 打断后 mpv 的 pause 属性可能仍是 false（在播
+  /// 但无声），翻转会把「点播放」变成暂停，正是画中画按钮点了无效的根因。
+  /// 不传 [wantPlaying] 时行为与原来完全一致，其余调用点（双击/锁屏/媒体键
+  /// 等）不受影响。
+  void togglePlayback({bool? wantPlaying}) {
     if (!_usable || !ready) return;
+    final explicit = wantPlaying != null;
     endBoost();
-    _playIntent = !player.state.playing;
+    final target = wantPlaying ?? !player.state.playing;
+    _playIntent = target;
     _health.reset();
-    if (_playIntent) {
+    if (target) {
       _cancelStandbyIdle();
       final paused = _takePausedSeconds();
       if (paused >= 5) DiaryService.add('[Play] 恢复播放，已暂停 $paused 秒');
@@ -1582,11 +1590,30 @@ class PlaybackSession extends ChangeNotifier {
       _pausedSince = DateTime.now();
       _scheduleStandbyIdle();
     }
-    if (_playIntent && player.state.completed) {
+    if (target && player.state.completed) {
       unawaited(play(_index));
       return;
     }
-    if (_playIntent && _staleAudio) {
+    if (explicit) {
+      // 明确目标：用幂等的 play()/pause() 直达目标态，不依赖陈旧状态翻转。
+      // 已在目标态则无副作用，确保画中画点「播放」一次即真正出声。
+      if (target && _staleAudio) {
+        _staleAudio = false;
+        final position = player.state.position;
+        if (player.state.duration > Duration.zero && position > Duration.zero) {
+          unawaited(
+            player
+                .seek(position)
+                .then((_) => player.play())
+                .catchError((Object _) {}),
+          );
+        } else {
+          unawaited(player.play());
+        }
+      } else {
+        unawaited(target ? player.play() : player.pause());
+      }
+    } else if (target && _staleAudio) {
       _staleAudio = false;
       final position = player.state.position;
       if (player.state.duration > Duration.zero && position > Duration.zero) {
@@ -1606,7 +1633,7 @@ class PlaybackSession extends ChangeNotifier {
     } else {
       unawaited(player.playOrPause());
     }
-    if (!_playIntent) unawaited(saveProgress());
+    if (!target) unawaited(saveProgress());
     _syncDanmaku();
     _notify();
   }
