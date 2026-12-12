@@ -16,6 +16,8 @@ func TestAvatarNormalize(t *testing.T) {
 		{"ＡＢＣ　１２３", "abc123"},
 		{"小明[特别出演]", "小明"},
 		{"劉德華", "刘德华"},
+		{"篠崎沙帆", "筱崎沙帆"}, // gfriends 库名(篠) 与 App 显示名(筱) 归一到同一值
+		{"筱崎沙帆", "筱崎沙帆"},
 	}
 	for _, c := range cases {
 		if got := avatarNormalize(c.in); got != c.want {
