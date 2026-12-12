@@ -102,19 +102,20 @@ class _WarmedDrama {
 }
 
 /// 推荐沉浸刷剧的起始集：前 6 集内按 drama.id 确定性挑一集，
-/// 总集数不足 6 集时固定第 1 集（index 0）。
+/// 总集数不足 6 集时在该剧实际集数范围内随机（不再固定第 1 集）。
 ///
 /// 用 id 哈希而非 Random：同一部剧在「预热」与「真正播放」两处必须算出
 /// 同一个 index，否则 seedPlan（预热好的播放计划）会对不上而播错集。
-/// 不同剧的哈希分散在 0..5，视觉上即为「每次刷到的不一定是第一集」。
+/// 不同剧的哈希分散在可选集数区间，视觉上即为「每次刷到的不一定是第一集」。
 int recommendStartIndex(String dramaId, int episodeCount) {
+  if (episodeCount <= 0) return 0;
   const head = 6;
-  if (episodeCount < head) return 0;
   var hash = 0;
   for (final unit in dramaId.codeUnits) {
     hash = ((hash << 5) - hash + unit) & 0x7fffffff;
   }
-  return hash % head;
+  // 集数不足 6 集时也在实际集数内随机，但始终落在合法范围内避免越界。
+  return hash % (episodeCount < head ? episodeCount : head);
 }
 
 /// 「推荐」标签页：抖音式全屏短剧刷剧流。
