@@ -745,11 +745,13 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           child: _chrome(_feedActionRail(drama)),
         ),
         // 底部剧集信息。dock 高约 62 + 底部间距，抬到其上避免遮挡。
+        // 沉浸刷剧：剧名/简介/集数/进度条常驻显示，不随菜单一起隐藏，
+        // 保证上下滑剧时信息连续可读；只有右侧按钮栏跟随菜单点屏显隐。
         Positioned(
           left: live.left + 16,
           right: right + 76,
           bottom: bottom + 92,
-          child: _chrome(_feedInfo(drama, count)),
+          child: _feedInfo(drama, count),
         ),
       ],
     );

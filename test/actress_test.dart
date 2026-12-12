@@ -38,6 +38,28 @@ void main() {
       expect(normalizeActorName('小明[特别出演]'), '小明');
     });
 
+    test('嵌套括号全部剥离，不残留右括号', () {
+      expect(
+        normalizeActorName('楓可怜 (田中柠檬) (楓カレン (田中レモン))'),
+        '楓可怜',
+      );
+    });
+
+    test('搜索候选含主名与各层括号别名，主名优先且去重', () {
+      final actress = Actress(
+        id: '1',
+        sourceId: 'missav',
+        name: '楓可怜 (田中柠檬) (楓カレン (田中レモン))',
+        aliases: const ['楓カレン'],
+      );
+      final names = actressSearchNames(actress);
+      expect(names.first, '楓可怜');
+      expect(names, contains('田中柠檬'));
+      expect(names, contains('楓カレン'));
+      expect(names, contains('田中レモン'));
+      expect(names.toSet().length, names.length);
+    });
+
     test('繁体转简体', () {
       expect(normalizeActorName('劉德華'), '刘德华');
       expect(normalizeActorName('瀬戸環奈'), '濑户环奈');

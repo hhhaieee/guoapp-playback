@@ -236,12 +236,23 @@ class _ActorWorksPageState extends State<ActorWorksPage> {
   );
 
   Future<void> _searchByName() async {
-    final results = await _repository.catalog(
-      widget.actress.sourceId,
-      query: normalizeActorName(widget.actress.name),
-    );
+    // 逐个候选名尝试（主名 + 各层括号别名 + aliases）：复合展示名里的作品
+    // 常只按别名索引（如「楓可怜 (田中柠檬)」实际按「田中柠檬」搜才有），
+    // 只查主名会误报「暂无作品」。
+    CatalogPage? found;
+    for (final name in actressSearchNames(widget.actress)) {
+      final results = await _repository.catalog(
+        widget.actress.sourceId,
+        query: name,
+      );
+      if (results.items.isNotEmpty) {
+        found = results;
+        break;
+      }
+    }
     if (!mounted) return;
-    if (results.items.isEmpty) {
+    final results = found;
+    if (results == null || results.items.isEmpty) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(tr('该演员暂无作品'))));

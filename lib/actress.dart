@@ -130,7 +130,14 @@ String normalizeActorName(String value) {
   }
   text = buffer.toString();
   // 去括号内容（中/英文圆括号、方括号、书名号）。
-  text = text.replaceAll(RegExp(r'\([^)]*\)|\[[^\]]*\]|（[^）]*）|【[^】]*】'), '');
+  // 必须反复剥离：显示名可能是嵌套括号，如「楓可怜 (田中柠檬) (楓カレン (田中レモン))」，
+  // 单次正则会被内层右括号截断，残留「楓可怜  )」导致搜索不到。
+  final brackets = RegExp(r'\([^()]*\)|\[[^\[\]]*\]|（[^（）]*）|【[^】]*】');
+  String previous;
+  do {
+    previous = text;
+    text = text.replaceAll(brackets, '');
+  } while (text != previous);
   // 常见繁简映射（轻量表，仅用于搜索关键词优化，身份不依赖它）。
   const simplified = <String, String>{
     '瀬': '濑',
@@ -158,6 +165,55 @@ String normalizeActorName(String value) {
   text = text.split('').map((char) => simplified[char] ?? char).join();
   // 去空格（规格：去空格）：删除所有空白字符，而非仅合并。
   return text.replaceAll(RegExp(r'\s'), '');
+}
+
+/// 演员名字搜索候选：把显示名（含任意层嵌套括号的各段）与 aliases 全部作为
+/// 可能的搜索词，归一化、去重后按「主名优先」返回。
+///
+/// 站源里演员常以「中文名 (别名) (日文名 (另一别名))」形式展示，作品却可能
+/// 只按其中某一段（如「田中柠檬」）索引。只用整串或只用去括号主名会漏掉
+/// 明明存在的作品。逐个候选尝试即可覆盖这种展示名与索引名不一致的情况。
+/// 返回至少含主名（即使为空串也会给调用方一个可尝试的项）。
+List<String> actressSearchNames(Actress actress) {
+  final candidates = <String>[
+    actress.name,
+    ...actress.aliases,
+  ];
+  // 反复提取嵌套括号中的每一段：每轮取出最内层括号内容，并把这些最内层
+  // 括号从原串抹掉，下一轮就能暴露出外层括号（如「(楓カレン (田中レモン))」
+  // 先取到「田中レモン」，抹掉后再取到「楓カレン」）。
+  final innermost = RegExp(r'[（(]([^（）()]*)[）)]|\[([^\[\]]*)\]|【([^】]*)】');
+  var sources = List<String>.from(candidates);
+  for (var round = 0; round < 6; round++) {
+    final extracted = <String>[];
+    var changed = false;
+    for (var i = 0; i < sources.length; i++) {
+      var source = sources[i];
+      for (final match in innermost.allMatches(source)) {
+        final inner = match.group(1) ?? match.group(2) ?? match.group(3) ?? '';
+        if (inner.trim().isNotEmpty) extracted.add(inner);
+      }
+      final stripped = source.replaceAll(innermost, '');
+      if (stripped != source) {
+        changed = true;
+        sources[i] = stripped;
+      }
+    }
+    if (extracted.isEmpty) break;
+    candidates.addAll(extracted);
+    // 把本轮提取到的片段也纳入下一轮，继续剥它们的嵌套。
+    sources.addAll(extracted);
+    if (!changed && extracted.every((e) => !innermost.hasMatch(e))) break;
+  }
+  final seen = <String>{};
+  final result = <String>[];
+  for (final candidate in candidates) {
+    final normalized = normalizeActorName(candidate);
+    if (normalized.isEmpty) continue;
+    if (seen.add(normalized)) result.add(normalized);
+  }
+  if (result.isEmpty) result.add('');
+  return result;
 }
 
 Map<String, String>? _builtinAliases;

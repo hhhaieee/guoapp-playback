@@ -333,14 +333,26 @@ abstract class AppRepository {
     String source = '',
     String filter = '',
   }) async {
-    final result = await catalog(
-      source.isNotEmpty ? source : actress.sourceId,
-      page: page,
-      query: normalizeActorName(actress.name),
-    );
+    final repoSource = source.isNotEmpty ? source : actress.sourceId;
+    // 逐个候选名尝试（主名 + 各层括号别名 + aliases），取第一个有结果的。
+    // 复合展示名里作品常只按别名索引（如「楓可怜 (田中柠檬)」按「田中柠檬」），
+    // 只查主名会得到 0。全部为空时保留首个结果，让上层照常显示空态。
+    final names = actressSearchNames(actress);
+    CatalogPage? first;
+    for (final name in names) {
+      final result = await catalog(repoSource, page: page, query: name);
+      first ??= result;
+      if (result.items.isNotEmpty) {
+        return ActressWorks(
+          items: result.items,
+          hasMore: result.hasMore,
+          degraded: true,
+        );
+      }
+    }
     return ActressWorks(
-      items: result.items,
-      hasMore: result.hasMore,
+      items: first?.items ?? const [],
+      hasMore: first?.hasMore ?? false,
       degraded: true,
     );
   }
