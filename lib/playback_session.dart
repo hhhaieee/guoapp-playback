@@ -302,6 +302,13 @@ class PlaybackSession extends ChangeNotifier {
   /// 手势 / UI 的 feedMode 是 PlaybackPage / PortraitPlayerPage 上的独立字段。
   bool feedMode;
 
+  /// 推荐沉浸刷剧：本集播放「真正跑完」时由 PlaybackPage 注入的回调。
+  /// 刷剧态（feedMode=true）且非早退时，优先交给它进全屏（竖屏样式），
+  /// 随后 session 在同一处继续切下一集（见 _completed），避免「播完切集」
+  /// 与「播完进全屏」分成两个监听产生竞态。进全屏后 setFeedMode(false)
+  /// 令本回调不再触发，恢复常规点播连播；退出全屏回到刷剧态后重新生效。
+  void Function()? onFeedEpisodeComplete;
+
   /// 推荐沉浸刷剧进出全屏时切换预开策略：
   /// - 刷剧态 feedMode=true：本剧下一集过半才预开，资源优先给下一剧预热；
   /// - 全屏态 feedMode=false：等同常规点播，本剧下一集尽早预开、长视频缓冲给本剧。
@@ -747,7 +754,20 @@ class PlaybackSession extends ChangeNotifier {
         ? position <= Duration.zero
         : position < duration - const Duration(seconds: 2)) {
       _queueRecovery('early_completion');
-    } else if (_foreground && hasNext && !_sleepAtEpisodeEnd) {
+      return;
+    }
+    // 推荐沉浸刷剧：刷剧态本集进度跑完，先交给 page 进全屏（竖屏样式），
+    // 随后在这里继续切下一集，二者在同一处决策，消除双监听竞态。
+    // 进全屏时 setFeedMode(false) 已把预开策略切回常规点播，切集后全屏内
+    // 直接接着播下一集，不会停在已播完的本集。
+    if (_foreground && feedMode && onFeedEpisodeComplete != null) {
+      onFeedEpisodeComplete!();
+      if (hasNext && !_sleepAtEpisodeEnd) {
+        unawaited(play(_index + 1));
+      }
+      return;
+    }
+    if (_foreground && hasNext && !_sleepAtEpisodeEnd) {
       unawaited(play(_index + 1));
     } else if (_foreground &&
         !_sleepAtEpisodeEnd &&

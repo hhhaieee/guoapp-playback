@@ -807,14 +807,24 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
       );
     }
 
-    // 横屏视频：全屏按钮常驻显示（不随菜单点屏显隐）；竖屏视频：不显示。
+    // 横屏视频：全屏按钮常驻显示（不随菜单点屏显隐）；
+    // 竖屏视频：全屏按钮放进菜单，唤起菜单时显示、菜单收起时隐藏。
     final wideVideo = session.aspectKnown && session.aspectRatio >= 1;
+    Widget fullscreenAction() => action(
+      icon: Icons.fullscreen_rounded,
+      label: tr('全屏'),
+      onTap: () {
+        final fullscreen = widget.onShortcutFullscreen ?? widget.onFullscreen;
+        fullscreen?.call();
+      },
+    );
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         // 常规菜单（点屏呼出 / 自动收起），从上到下：
-        // 设置、详情、弹幕、追剧、选集。整体仍受 _chrome 显隐控制。
+        // 设置、详情、弹幕、追剧、选集、全屏（竖屏时全屏在本菜单内）。
+        // 整体仍受 _chrome 显隐控制。
         _chrome(
           Column(
             mainAxisSize: MainAxisSize.min,
@@ -857,21 +867,14 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                 label: tr('选集'),
                 onTap: () => unawaited(_openEpisodes()),
               ),
+              // 竖屏视频：全屏按钮放在菜单内，随菜单一起点屏显隐。
+              if (!wideVideo) fullscreenAction(),
             ],
           ),
         ),
-        // 全屏：横屏视频常驻显示（不随菜单隐藏，位于菜单列最下方），
-        // 竖屏视频不渲染。位置固定，菜单收起时仍停在原处。
-        if (wideVideo)
-          action(
-            icon: Icons.fullscreen_rounded,
-            label: tr('全屏'),
-            onTap: () {
-              final fullscreen =
-                  widget.onShortcutFullscreen ?? widget.onFullscreen;
-              fullscreen?.call();
-            },
-          ),
+        // 横屏视频：全屏按钮常驻显示（不随菜单隐藏，位于菜单列最下方）。
+        // 竖屏视频的全屏按钮已在上面的菜单内渲染，这里不再重复。
+        if (wideVideo) fullscreenAction(),
       ],
     );
   }

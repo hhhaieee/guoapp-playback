@@ -61,8 +61,8 @@ class _PlaybackPageState extends State<PlaybackPage> {
   // 系统画中画需要 mpv 的真实播放位置校准点播 timeRange（换集/seek 后）。
   // 单独监听 position，只喂画中画时间轴，不触发整页 setState。
   StreamSubscription<Duration>? _pipPosition;
-  // 推荐刷剧：监听本集播放完成，进度条跑完自动进全屏（竖屏样式）。
-  StreamSubscription<bool>? _feedCompleted;
+  // 推荐刷剧：本集播放完成由 session 的回调钩子驱动进全屏（见 _feedEpisodeComplete），
+  // 不再单独监听 stream.completed，避免与 session 的自动切下一集竞态。
 
   PlaybackSession get _session => widget.handle.session;
 
@@ -80,6 +80,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _padFullscreen.addListener(_padFullscreenChanged);
     _pip.addListener(_pipChanged);
     _pip.onAction = _action;
+    // 推荐刷剧：注入本集播完回调，由 session 在真正播完时调用进全屏，
+    // 与 session 的自动切下一集在同一处决策，消除双监听竞态。
+    _session.onFeedEpisodeComplete = _feedEpisodeComplete;
     _bind();
     WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
   }
@@ -97,7 +100,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
     if (_pip.window) unawaited(_restore());
     unawaited(_playing?.cancel());
     unawaited(_pipPosition?.cancel());
-    unawaited(_feedCompleted?.cancel());
+    if (identical(_session.onFeedEpisodeComplete, _feedEpisodeComplete)) {
+      _session.onFeedEpisodeComplete = null;
+    }
     _pageScope.dispose();
     if (_padFullscreen.value) _applyPadFullscreen(false);
     _padFullscreen.dispose();
@@ -140,27 +145,18 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _bound = player;
     unawaited(_playing?.cancel());
     unawaited(_pipPosition?.cancel());
-    unawaited(_feedCompleted?.cancel());
     _playing = player.stream.playing.listen((_) => _sync());
     // position 变化只喂画中画时间轴，_pip.update 内部按 0.5 秒去重，
     // 不会产生高频原生通信；不触发整页 setState。
     _pipPosition = player.stream.position.listen((_) => _syncPipPosition());
-    // 推荐刷剧：本集进度条跑完自动进全屏（竖屏样式），仅刷剧态且未进全屏时。
-    _feedCompleted = player.stream.completed.listen(_onFeedCompleted);
   }
 
-  /// 推荐刷剧本集播放完成回调。只在「刷剧流且尚未进全屏」时触发一次，
-  /// 进全屏后 session 已切 feedMode=false，且 _feedFullscreen=true 挡住重复触发。
-  void _onFeedCompleted(bool completed) {
-    if (!completed ||
-        !widget.feedMode ||
-        _feedFullscreen ||
-        _session.sleepAtEpisodeEnd ||
-        !mounted) {
-      return;
-    }
-    // 强制竖屏样式进全屏：横屏视频也走「横屏视频也使用竖屏样式」的
-    // PortraitPlayerPage 全屏态，与手动进全屏的常规方向分流保持一致。
+  /// 推荐刷剧本集进度条跑完的回调（由 session._completed 在刷剧态调用）。
+  /// 这里只负责进全屏（竖屏样式）；切下一集由 session 在回调返回后继续处理。
+  /// 进全屏后 session 切 feedMode=false，本回调不再触发；_feedFullscreen
+  /// 进一步挡住重复进入。强制竖屏样式：横屏视频也按竖屏样式全屏。
+  void _feedEpisodeComplete() {
+    if (_feedFullscreen || !widget.feedMode || !mounted) return;
     _enterFeedFullscreen(forcePortraitStyle: true);
   }
 
