@@ -74,6 +74,17 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
       name: UIApplication.didBecomeActiveNotification,
       object: nil
     )
+    // 其他 App 抢占音频（播放别的软件）打断画中画时，系统会暂停本播放器，
+    // 但画中画的播放/暂停按钮图标取自 self.playing，而它只在 Dart 的 update()
+    // 里刷新。切到后台期间 Dart 的同步链路可能滞后或不到达，按钮就停留在
+    // 「暂停」（陈旧的播放态）：用户点它只会发 pause（此时 mpv 已暂停，无动作），
+    // 要点两下才能播放。原生层直接感知中断，立刻把按钮刷成「播放」，点一下即恢复。
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(audioSessionInterrupted(_:)),
+      name: AVAudioSession.interruptionNotification,
+      object: nil
+    )
   }
 
   deinit {
@@ -126,6 +137,19 @@ final class PictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
     appInBackground = false
     guard selectedHandle != nil, layer.superlayer == nil else { return }
     attachLayer()
+  }
+
+  /// 其他 App 抢占音频打断画中画：立即把画中画的播放状态同步为暂停并刷新控件，
+  /// 使按钮显示「播放」而非陈旧的「暂停」，用户点一下即可恢复播放。
+  /// 不在此处 deactivate 音频会话——解绑/恢复由 AppDelegate 的统一中断处理负责，
+  /// 这里只纠正画中画自己的按钮状态，避免与全局媒体控制逻辑重复或冲突。
+  @objc private func audioSessionInterrupted(_ note: Notification) {
+    guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+          let type = AVAudioSession.InterruptionType(rawValue: raw),
+          type == .began else { return }
+    guard selectedHandle != nil, playing else { return }
+    playing = false
+    controller.invalidatePlaybackState()
   }
 
   func update(
