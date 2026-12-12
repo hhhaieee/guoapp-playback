@@ -18,6 +18,9 @@ func TestAvatarNormalize(t *testing.T) {
 		{"劉德華", "刘德华"},
 		{"篠崎沙帆", "筱崎沙帆"}, // gfriends 库名(篠) 与 App 显示名(筱) 归一到同一值
 		{"筱崎沙帆", "筱崎沙帆"},
+		{"瀬戸環奈", "濑户环奈"}, // 日文旧字体表（OpenCC 不覆盖）
+		{"楊冪", "杨幂"},       // OpenCC 全表（原手写小表之外的标准繁体字）
+		{"蔡依林", "蔡依林"},   // 简体不受影响
 	}
 	for _, c := range cases {
 		if got := avatarNormalize(c.in); got != c.want {

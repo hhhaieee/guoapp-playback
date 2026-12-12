@@ -58,7 +58,10 @@ class ActorWorksPage extends StatefulWidget {
 
 class _ActorWorksPageState extends State<ActorWorksPage> {
   /// 筛选值透传给模块 actressWorks(filter)。'全部' 用空串。
-  static const _filters = ['', '最新', '最热'];
+  /// 用模块 sortAliases 认识的通用排序键（最新=发行时间 release，最热=浏览量 views）；
+  /// 旧的中文 '最新'/'最热' 不在模块别名表里，会被当成默认排序导致三个 tab 结果一样。
+  static const _filters = ['', 'release', 'views'];
+  static const _filterLabels = ['全部', '最新', '最热'];
   late String _filter;
   late AppRepository _repository;
   final _items = <Drama>[];
@@ -302,9 +305,9 @@ class _ActorWorksPageState extends State<ActorWorksPage> {
                     padding: const EdgeInsets.symmetric(horizontal: 8),
                     child: CategoryTabs<String>(
                       options: [
-                        ChoiceOption(_filters[0], tr('全部')),
-                        ChoiceOption(_filters[1], tr('最新')),
-                        ChoiceOption(_filters[2], tr('最热')),
+                        ChoiceOption(_filters[0], tr(_filterLabels[0])),
+                        ChoiceOption(_filters[1], tr(_filterLabels[1])),
+                        ChoiceOption(_filters[2], tr(_filterLabels[2])),
                       ],
                       selected: _filter,
                       onSelected: _selectFilter,

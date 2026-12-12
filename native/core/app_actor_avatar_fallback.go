@@ -54,26 +54,37 @@ func newActorAvatarFallback(directory string, client *http.Client) *actorAvatarF
 	}
 }
 
-// avatarNormalize 严格归一化：去括号内容 + NFKC（全角转半角）+ 精简繁简表 + 小写。
+// avatarNormalize 严格归一化：去括号内容 + NFKC（全角转半角）+ 繁简/日文旧字体归一 + 小写。
 // 只用于「完全相等」匹配，不做模糊/前缀/包含。
+//
+// 归一分两层：
+//  1. avatarSimplifiedOpenCC：OpenCC 标准繁体→简体全表（生成文件，覆盖 3221 字）。
+//  2. avatarSimplifiedJapanese：日文旧字体/异体字（OpenCC 不覆盖，如 瀬戸沢変篠）。
+// 日文表优先，用于纠正 OpenCC 与目标写法不一致的字（如 篠 OpenCC→筿，这里→筱）。
+// 这样站源显示名与 gfriends/Wikipedia 等库里的名字写法差异可自动对齐，无需逐演员补表。
 var avatarParenPattern = regexp.MustCompile(`\([^)]*\)|\[[^\]]*\]|（[^）]*）|【[^】]*】`)
 
-var avatarSimplified = map[rune]rune{
-	'瀬': '濑', '戸': '户', '環': '环', '優': '优', '亜': '亚', '沢': '泽',
-	'抜': '拔', '麗': '丽', '華': '华', '風': '风', '雲': '云', '陳': '陈',
-	'劉': '刘', '楊': '杨', '黃': '黄', '張': '张', '趙': '赵',
-	'楓': '枫', '葉': '叶', '岡': '冈', '宮': '宫', '変': '变', '辺': '边',
-	'鉄': '铁', '薬': '药', '楽': '乐', '発': '发', '豊': '丰',
-	'篠': '筱',
+var avatarSimplifiedJapanese = map[rune]rune{
+	'瀬': '濑', '戸': '户', '亜': '亚', '沢': '泽', '抜': '拔',
+	'変': '变', '辺': '边', '鉄': '铁', '薬': '药', '楽': '乐',
+	'発': '发', '豊': '丰', '篠': '筱',
+}
+
+func avatarSimplifyRune(r rune) rune {
+	if simplified, ok := avatarSimplifiedJapanese[r]; ok {
+		return simplified
+	}
+	if simplified, ok := avatarSimplifiedOpenCC[r]; ok {
+		return simplified
+	}
+	return r
 }
 
 func avatarNormalize(name string) string {
 	text := avatarParenPattern.ReplaceAllString(strings.TrimSpace(name), "")
 	text = norm.NFKC.String(text)
 	text = strings.Map(func(r rune) rune {
-		if simplified, ok := avatarSimplified[r]; ok {
-			return simplified
-		}
+		r = avatarSimplifyRune(r)
 		if unicodeIsSpace(r) {
 			return ' '
 		}
