@@ -61,6 +61,8 @@ class _PlaybackPageState extends State<PlaybackPage> {
   // 系统画中画需要 mpv 的真实播放位置校准点播 timeRange（换集/seek 后）。
   // 单独监听 position，只喂画中画时间轴，不触发整页 setState。
   StreamSubscription<Duration>? _pipPosition;
+  // 推荐刷剧：监听本集播放完成，进度条跑完自动进全屏（竖屏样式）。
+  StreamSubscription<bool>? _feedCompleted;
 
   PlaybackSession get _session => widget.handle.session;
 
@@ -95,6 +97,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
     if (_pip.window) unawaited(_restore());
     unawaited(_playing?.cancel());
     unawaited(_pipPosition?.cancel());
+    unawaited(_feedCompleted?.cancel());
     _pageScope.dispose();
     if (_padFullscreen.value) _applyPadFullscreen(false);
     _padFullscreen.dispose();
@@ -137,10 +140,28 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _bound = player;
     unawaited(_playing?.cancel());
     unawaited(_pipPosition?.cancel());
+    unawaited(_feedCompleted?.cancel());
     _playing = player.stream.playing.listen((_) => _sync());
     // position 变化只喂画中画时间轴，_pip.update 内部按 0.5 秒去重，
     // 不会产生高频原生通信；不触发整页 setState。
     _pipPosition = player.stream.position.listen((_) => _syncPipPosition());
+    // 推荐刷剧：本集进度条跑完自动进全屏（竖屏样式），仅刷剧态且未进全屏时。
+    _feedCompleted = player.stream.completed.listen(_onFeedCompleted);
+  }
+
+  /// 推荐刷剧本集播放完成回调。只在「刷剧流且尚未进全屏」时触发一次，
+  /// 进全屏后 session 已切 feedMode=false，且 _feedFullscreen=true 挡住重复触发。
+  void _onFeedCompleted(bool completed) {
+    if (!completed ||
+        !widget.feedMode ||
+        _feedFullscreen ||
+        _session.sleepAtEpisodeEnd ||
+        !mounted) {
+      return;
+    }
+    // 强制竖屏样式进全屏：横屏视频也走「横屏视频也使用竖屏样式」的
+    // PortraitPlayerPage 全屏态，与手动进全屏的常规方向分流保持一致。
+    _enterFeedFullscreen(forcePortraitStyle: true);
   }
 
   /// 仅把播放状态与真实位置同步给系统画中画（点播 timeRange 基准）。
@@ -338,12 +359,14 @@ class _PlaybackPageState extends State<PlaybackPage> {
   /// 例外：开启「横屏视频也使用竖屏样式」时，横屏资源也先进竖屏样式播放器，
   /// 由选集旁的全屏按钮切换横屏全屏，与常规点播完全一致。
   /// 同时把当前剧纳入观看历史：点进全屏视为开始「认真看」这部剧。
-  void _enterFeedFullscreen() {
+  void _enterFeedFullscreen({bool forcePortraitStyle = false}) {
     if (_feedFullscreen) return;
     // 竖屏样式偏好对推荐全屏态同样生效（与常规点播条件一致：仅竖屏朝向时）。
+    // forcePortraitStyle：播完自动进全屏时强制竖屏样式，横屏视频也按竖屏样式显示。
     final portraitStyle =
-        widget.store.playbackPreferences.portraitStyleForWide &&
-        MediaQuery.orientationOf(context) == Orientation.portrait;
+        forcePortraitStyle ||
+        (widget.store.playbackPreferences.portraitStyleForWide &&
+            MediaQuery.orientationOf(context) == Orientation.portrait);
     final wide = _wideVideo && !portraitStyle;
     setState(() {
       _feedFullscreen = true;
@@ -488,13 +511,15 @@ class _PlaybackPageState extends State<PlaybackPage> {
         // 推荐刷剧流：点全屏脱离刷剧 UI，进入与资源方向一致的常规播放器
         // （竖屏剧→竖屏播放器，横屏剧→横屏播放器），由 _enterFeedFullscreen 分流。
         onFullscreen: widget.feedMode
-            ? _enterFeedFullscreen
+            ? () => _enterFeedFullscreen()
             : _wideVideo
             ? () => unawaited(
                 AppDevice.setPlayerOrientation(PlayerOrientation.landscape),
               )
             : null,
-        onShortcutFullscreen: widget.feedMode ? _enterFeedFullscreen : null,
+        onShortcutFullscreen: widget.feedMode
+            ? () => _enterFeedFullscreen()
+            : null,
         onMiniWindow: mini,
         feedMode: widget.feedMode,
       ),

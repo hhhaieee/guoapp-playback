@@ -102,20 +102,32 @@ class _WarmedDrama {
 }
 
 /// 推荐沉浸刷剧的起始集：前 6 集内按 drama.id 确定性挑一集，
-/// 总集数不足 6 集时在该剧实际集数范围内随机（不再固定第 1 集）。
+/// 但不再是均匀随机——集数越小概率越高，第 1 集概率最高。
+/// 总集数不足 6 集时在该剧实际集数范围内按同样规则随机。
+///
+/// 权重采用线性递减：第 1 集权重 n、第 2 集 n-1 …… 第 n 集 1，
+/// 归一化后第 1 集概率约为第 n 集的 n 倍（6 集时约 28.6% → 4.8%）。
 ///
 /// 用 id 哈希而非 Random：同一部剧在「预热」与「真正播放」两处必须算出
 /// 同一个 index，否则 seedPlan（预热好的播放计划）会对不上而播错集。
-/// 不同剧的哈希分散在可选集数区间，视觉上即为「每次刷到的不一定是第一集」。
 int recommendStartIndex(String dramaId, int episodeCount) {
   if (episodeCount <= 0) return 0;
   const head = 6;
+  final n = episodeCount < head ? episodeCount : head;
   var hash = 0;
   for (final unit in dramaId.codeUnits) {
     hash = ((hash << 5) - hash + unit) & 0x7fffffff;
   }
-  // 集数不足 6 集时也在实际集数内随机，但始终落在合法范围内避免越界。
-  return hash % (episodeCount < head ? episodeCount : head);
+  // 权重和 n+(n-1)+...+1 = n(n+1)/2，把哈希落点压进这个区间，
+  // 再按各集权重逐段命中；小 index 权重更大，故概率更高。
+  final total = n * (n + 1) ~/ 2;
+  var pick = hash % total;
+  for (var i = 0; i < n; i++) {
+    final weight = n - i;
+    if (pick < weight) return i;
+    pick -= weight;
+  }
+  return 0; // 理论不可达，兜底防越界。
 }
 
 /// 「推荐」标签页：抖音式全屏短剧刷剧流。

@@ -399,6 +399,11 @@ class PlaybackSession extends ChangeNotifier {
   double _speed = 1;
   int _quality = 0;
   bool _danmakuEnabled = true;
+  // 推荐沉浸刷剧：本 session 内用户是否手动切过弹幕。
+  // 未手动切过时，每次 setPlan 按本集有无弹幕数据决定默认开关；
+  // 用户一旦手动切换则尊重其选择，后续切集不再自动改写。
+  // 每个刷剧 handle 一部剧一个 session，切剧会新建 session 重新计算默认值。
+  bool _feedDanmakuTouched = false;
   Size? _videoSize;
   VideoFit _videoFit = VideoFit.auto;
   double _resumePosition = 0;
@@ -1156,6 +1161,7 @@ class PlaybackSession extends ChangeNotifier {
         _loading = false;
         _notify();
         danmaku.setPlan(plan);
+        _applyFeedDanmakuDefault(plan);
         _syncDanmaku();
       });
     } catch (error) {
@@ -1226,6 +1232,7 @@ class PlaybackSession extends ChangeNotifier {
     final stopping = previous.stop().catchError((Object _) {});
     if (previousPlan != null) unawaited(_release(previousPlan.session));
     danmaku.setPlan(plan);
+    _applyFeedDanmakuDefault(plan);
     _notify();
     _syncDanmaku();
     try {
@@ -1341,6 +1348,7 @@ class PlaybackSession extends ChangeNotifier {
     _acceptErrors = true;
     if (previousPlan != null) unawaited(_release(previousPlan.session));
     danmaku.setPlan(plan);
+    _applyFeedDanmakuDefault(plan);
     _notify();
     _syncDanmaku();
   }
@@ -1483,6 +1491,7 @@ class PlaybackSession extends ChangeNotifier {
           _health.reset();
           await _setRate(_rate);
           danmaku.setPlan(plan);
+          _applyFeedDanmakuDefault(plan);
           _syncDanmaku();
         }
       }
@@ -1865,9 +1874,24 @@ class PlaybackSession extends ChangeNotifier {
     );
   }
 
+  /// 推荐沉浸刷剧：按本集是否带弹幕数据决定弹幕默认开关。
+  /// 有弹幕（plan 带 session + danmakuId）→ 默认开；没有 → 默认关。
+  /// 仅在本 session 未被用户手动切过弹幕时生效，且不写回全局偏好，
+  /// 避免污染常规播放器；切剧后新 session 会重新按本剧计算默认值。
+  void _applyFeedDanmakuDefault(PlaybackPlan? plan) {
+    if (_closed || !feedMode || _feedDanmakuTouched) return;
+    final hasDanmaku =
+        plan != null && plan.session.isNotEmpty && plan.danmakuId.isNotEmpty;
+    if (_danmakuEnabled == hasDanmaku) return;
+    _danmakuEnabled = hasDanmaku;
+    danmaku.setEnabled(hasDanmaku);
+    _notify();
+  }
+
   Future<void> toggleDanmaku() async {
     if (!danmakuSupported) return;
     final enabled = !_danmakuEnabled;
+    _feedDanmakuTouched = true;
     await _savePreferences(_preferences.copyWith(danmaku: enabled));
     _danmakuEnabled = enabled;
     danmaku.setEnabled(enabled);

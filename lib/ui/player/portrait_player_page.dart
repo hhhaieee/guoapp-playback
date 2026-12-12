@@ -738,15 +738,16 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         ),
         // 顶部「推荐 · 上滑换剧」由 RecommendPage 的统一顶栏提供，
         // 这里不再重复渲染，避免加载中/播放时出现两份。
-        // 右侧竖排按钮。
+        // 右侧竖排按钮。菜单项自身按显隐需求分别包裹 _chrome：
+        // 常规菜单点屏显隐；横屏视频的全屏按钮常驻。
         Positioned(
           right: right + 10,
           bottom: bottom + 200,
-          child: _chrome(_feedActionRail(drama)),
+          child: _feedActionRail(drama),
         ),
         // 底部剧集信息。dock 高约 62 + 底部间距，抬到其上避免遮挡。
         // 沉浸刷剧：剧名/简介/集数/进度条常驻显示，不随菜单一起隐藏，
-        // 保证上下滑剧时信息连续可读；只有右侧按钮栏跟随菜单点屏显隐。
+        // 保证上下滑剧时信息连续可读；只有右侧常规菜单跟随点屏显隐。
         Positioned(
           left: live.left + 16,
           right: right + 76,
@@ -806,56 +807,71 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
       );
     }
 
+    // 横屏视频：全屏按钮常驻显示（不随菜单点屏显隐）；竖屏视频：不显示。
+    final wideVideo = session.aspectKnown && session.aspectRatio >= 1;
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // 追剧
-        _FeedFollowAction(store: widget.store, drama: drama),
-        const SizedBox(height: 14),
-        // 选集
-        action(
-          icon: Icons.view_list_rounded,
-          label: tr('选集'),
-          onTap: () => unawaited(_openEpisodes()),
-        ),
-        // 全屏
-        action(
-          icon: Icons.fullscreen_rounded,
-          label: tr('全屏'),
-          onTap: () {
-            final fullscreen = widget.onShortcutFullscreen ?? widget.onFullscreen;
-            fullscreen?.call();
-          },
-        ),
-        // 弹幕
-        action(
-          icon: Icons.subtitles_off_rounded,
-          activeIcon: Icons.subtitles_rounded,
-          label: tr('弹幕'),
-          active: session.danmakuEnabled,
-          onTap: () => unawaited(session.toggleDanmaku()),
-        ),
-        // 详情（剧集详情页面）
-        // 推荐流里推荐播放器正在播，打开详情时抑制「点开剧集直接播放」，
-        // 否则详情页会再起一个播放器，与推荐播放器抢同一集。
-        action(
-          icon: Icons.info_outline_rounded,
-          label: tr('详情'),
-          onTap: () => openPage<void>(
-            context,
-            (_) => DetailPage(
-              store: widget.store,
-              drama: drama,
-              suppressDirectPlay: widget.feedMode,
-            ),
+        // 常规菜单（点屏呼出 / 自动收起），从上到下：
+        // 设置、详情、弹幕、追剧、选集。整体仍受 _chrome 显隐控制。
+        _chrome(
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // 设置
+              action(
+                icon: Icons.tune_rounded,
+                label: tr('设置'),
+                onTap: () => unawaited(_openSettings()),
+              ),
+              // 详情（剧集详情页面）
+              // 推荐流里推荐播放器正在播，打开详情时抑制「点开剧集直接播放」，
+              // 否则详情页会再起一个播放器，与推荐播放器抢同一集。
+              action(
+                icon: Icons.info_outline_rounded,
+                label: tr('详情'),
+                onTap: () => openPage<void>(
+                  context,
+                  (_) => DetailPage(
+                    store: widget.store,
+                    drama: drama,
+                    suppressDirectPlay: widget.feedMode,
+                  ),
+                ),
+              ),
+              // 弹幕
+              action(
+                icon: Icons.subtitles_off_rounded,
+                activeIcon: Icons.subtitles_rounded,
+                label: tr('弹幕'),
+                active: session.danmakuEnabled,
+                onTap: () => unawaited(session.toggleDanmaku()),
+              ),
+              // 追剧
+              _FeedFollowAction(store: widget.store, drama: drama),
+              const SizedBox(height: 14),
+              // 选集
+              action(
+                icon: Icons.view_list_rounded,
+                label: tr('选集'),
+                onTap: () => unawaited(_openEpisodes()),
+              ),
+            ],
           ),
         ),
-        // 设置
-        action(
-          icon: Icons.tune_rounded,
-          label: tr('设置'),
-          onTap: () => unawaited(_openSettings()),
-        ),
+        // 全屏：横屏视频常驻显示（不随菜单隐藏，位于菜单列最下方），
+        // 竖屏视频不渲染。位置固定，菜单收起时仍停在原处。
+        if (wideVideo)
+          action(
+            icon: Icons.fullscreen_rounded,
+            label: tr('全屏'),
+            onTap: () {
+              final fullscreen =
+                  widget.onShortcutFullscreen ?? widget.onFullscreen;
+              fullscreen?.call();
+            },
+          ),
       ],
     );
   }
@@ -928,8 +944,15 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           ),
         ],
         // 简介下方的可拖动进度条（支持 seek），随底部信息一起上移不被遮挡。
+        // 沉浸刷剧信息区常驻，进度条必须独立监听 position/buffer 流才会随播放
+        // 推进；否则只有点屏触发整页 setState 时才跳到真实进度（看起来"不动"）。
+        // active 恒为 true：不受 _chromeShown/_feedChromeVisible 菜单显隐影响。
         const SizedBox(height: 8),
-        _progressBar(context),
+        PlaybackProgressBuilder(
+          player: session.player,
+          active: true,
+          builder: _progressBar,
+        ),
       ],
     );
   }
