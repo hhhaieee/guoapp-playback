@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -696,7 +697,7 @@ func (engine *nativeEngine) nativeDetail(ctx context.Context, drama LibraryDrama
 
 // nativeActresses 解析一部剧的主演阵容。站源未实现演员能力时返回错误，
 // 由客户端优雅降级（不渲染主演阵容区块）。
-func (engine *nativeEngine) nativeActresses(ctx context.Context, input nativeInput) (any, error) {
+func (engine *nativeEngine) nativeActresses(ctx context.Context, input nativeInput) (result any, retErr error) {
 	source := canonicalProviderSource(input.Source)
 	if source == "" {
 		source = input.Drama.Source
@@ -709,20 +710,42 @@ func (engine *nativeEngine) nativeActresses(ctx context.Context, input nativeInp
 			source = input.Drama.Source
 		}
 	}
+	var providerOK, actressCapable bool
+	var itemCount int
+	usedFallback := false
+	defer func() {
+		count := 0
+		if m, ok := result.(map[string]any); ok {
+			if rows, ok := m["items"].([]Actress); ok {
+				count = len(rows)
+			}
+		}
+		engine.downloader.recordDiagnostic(diagnosticEvent{
+			Time: time.Now(), Level: "info", Event: "actresses.native",
+			Source: source, DramaID: input.Drama.ID,
+			Message: fmt.Sprintf("inputSource=%q sourceID=%q providerOK=%v actressCapable=%v apiItems=%d fallback=%v finalItems=%d err=%v",
+				input.Source, sourceID, providerOK, actressCapable, itemCount, usedFallback, count, retErr),
+		})
+	}()
 	p, ok := engine.downloader.provider(source)
+	providerOK = ok
 	if !ok {
 		return nil, errors.New("请选择有效站源")
 	}
 	sourceProvider, ok := p.(ActressSource)
+	actressCapable = ok
 	if !ok {
 		// 站源未实现演员能力：从详情文本保守提取（可能为空）。
+		usedFallback = true
 		return map[string]any{"items": fallbackActresses(input.Drama, source)}, nil
 	}
 	items, err := sourceProvider.Actresses(ctx, sourceID)
+	itemCount = len(items)
 	if err != nil || len(items) == 0 {
 		// 站源演员接口报错或返回空：同样走文本兜底。
 		if fallback := fallbackActresses(input.Drama, source); len(fallback) > 0 {
 			items = fallback
+			usedFallback = true
 		} else if err != nil {
 			return nil, err
 		}

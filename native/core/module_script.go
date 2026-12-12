@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/url"
 	"reflect"
+	"strconv"
 	"sync"
 	"time"
 
@@ -265,8 +266,31 @@ func (p *jsProvider) Detail(ctx context.Context, sourceID string) (Drama, []Chap
 // Actresses 从站源模块解析主演阵容。模块未导出 actresses 时返回错误，
 // 由上层优雅降级（视为「该源不支持按演员浏览」）。
 func (p *jsProvider) Actresses(ctx context.Context, sourceID string) ([]Actress, error) {
+	raw, err := p.callRaw(ctx, "actresses", sourceID)
+	// 演员通道诊断：记录 sourceId、模块原始返回与异常，供"播放调试日记"导出定位。
+	if downloader, ok := p.host.(*Downloader); ok {
+		level := "info"
+		message := "sourceId=" + sourceID + " raw=" + truncateForDiagnostic(raw, 4000)
+		if err != nil {
+			level = "warning"
+			message += " err=" + err.Error()
+		}
+		downloader.recordDiagnostic(diagnosticEvent{
+			Time: time.Now(), Level: level, Event: "actresses.call",
+			Source: p.Descriptor().ID, Message: message,
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
 	var result jsActressList
-	if err := p.call(ctx, "actresses", &result, sourceID); err != nil {
+	if err := json.Unmarshal([]byte(raw), &result); err != nil {
+		if downloader, ok := p.host.(*Downloader); ok {
+			downloader.recordDiagnostic(diagnosticEvent{
+				Time: time.Now(), Level: "warning", Event: "actresses.decode",
+				Source: p.Descriptor().ID, Message: "decode err=" + err.Error() + " raw=" + truncateForDiagnostic(raw, 4000),
+			})
+		}
 		return nil, err
 	}
 	for i := range result.Items {
@@ -275,6 +299,14 @@ func (p *jsProvider) Actresses(ctx context.Context, sourceID string) ([]Actress,
 		}
 	}
 	return result.Items, nil
+}
+
+// truncateForDiagnostic 把日志里的原始返回截断到指定字节，避免撑爆诊断日志。
+func truncateForDiagnostic(value string, limit int) string {
+	if len(value) <= limit {
+		return value
+	}
+	return value[:limit] + "…(truncated " + strconv.Itoa(len(value)-limit) + " bytes)"
 }
 
 // ActressWorks 拉取演员作品。模块未导出 actressWorks 时返回错误，
@@ -299,15 +331,25 @@ func (p *jsProvider) ResolveMedia(ctx context.Context, task Task) (ProviderMedia
 }
 
 func (p *jsProvider) call(ctx context.Context, function string, result any, arguments ...any) error {
+	raw, err := p.callRaw(ctx, function, arguments...)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal([]byte(raw), result)
+}
+
+// callRaw 调用模块函数并返回原始 JSON 字符串（反序列化之前）。
+// 供演员通道诊断使用：需要在解析失败时看到模块到底返回了什么。
+func (p *jsProvider) callRaw(ctx context.Context, function string, arguments ...any) (string, error) {
 	ctx, cancel := context.WithTimeout(withProxySource(ctx, p.module.manifest.ID), moduleCallTimeout)
 	defer cancel()
 	encoded, err := json.Marshal(arguments)
 	if err != nil {
-		return err
+		return "", err
 	}
 	instance, err := p.acquire(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() { p.idle <- instance }()
 	instance.ctx = ctx
@@ -322,9 +364,9 @@ func (p *jsProvider) call(ctx context.Context, function string, result any, argu
 		instance.vm.ClearInterrupt()
 	}
 	if err != nil {
-		return moduleError(ctx, err)
+		return "", moduleError(ctx, err)
 	}
-	return json.Unmarshal([]byte(value.String()), result)
+	return value.String(), nil
 }
 
 func moduleError(ctx context.Context, err error) error {
