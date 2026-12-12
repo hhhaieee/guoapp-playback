@@ -715,11 +715,17 @@ func (engine *nativeEngine) nativeActresses(ctx context.Context, input nativeInp
 	}
 	sourceProvider, ok := p.(ActressSource)
 	if !ok {
-		return nil, errors.New("该源暂不支持按演员浏览")
+		// 站源未实现演员能力：从详情文本保守提取（可能为空）。
+		return map[string]any{"items": fallbackActresses(input.Drama, source)}, nil
 	}
 	items, err := sourceProvider.Actresses(ctx, sourceID)
-	if err != nil {
-		return nil, err
+	if err != nil || len(items) == 0 {
+		// 站源演员接口报错或返回空：同样走文本兜底。
+		if fallback := fallbackActresses(input.Drama, source); len(fallback) > 0 {
+			items = fallback
+		} else if err != nil {
+			return nil, err
+		}
 	}
 	for i := range items {
 		if items[i].SourceID == "" {
@@ -727,6 +733,15 @@ func (engine *nativeEngine) nativeActresses(ctx context.Context, input nativeInp
 		}
 	}
 	return map[string]any{"items": items}, nil
+}
+
+// fallbackActresses 文本兜底提取并补齐 sourceId。
+func fallbackActresses(drama LibraryDrama, source string) []Actress {
+	items := extractActressesFromDrama(drama)
+	for i := range items {
+		items[i].SourceID = source
+	}
+	return items
 }
 
 // nativeActressWorks 拉取演员作品。站源未实现或降级时返回降级标记，
