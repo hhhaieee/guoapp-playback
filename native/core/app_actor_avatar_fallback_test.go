@@ -1,6 +1,8 @@
 package core
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -68,5 +70,48 @@ func TestProviderOrder(t *testing.T) {
 		if actorAvatarProviders[i] != want[i] {
 			t.Fatalf("provider[%d] = %s, want %s (order is fixed)", i, actorAvatarProviders[i], want[i])
 		}
+	}
+}
+
+func TestParseGfriendsFiletree(t *testing.T) {
+	// 模拟新版 Filetree.json：楓ふうあ 在多个分类重复（同一张脸），应去重为一条。
+	raw := `{"Content":{
+		"7-S1":{"楓ふうあ.jpg":"AI-Fix-楓ふうあ.jpg?t=1","佐々木さき.jpg":"x.jpg"},
+		"0-Hand-Storage":{"楓ふうあ.jpg":"楓ふうあ.jpg?t=2"},
+		"z-DMM(骑)":{"花城つき.jpg":"y.jpg"}
+	}}`
+	var tree struct {
+		Content map[string]map[string]json.RawMessage `json:"Content"`
+	}
+	if err := json.Unmarshal([]byte(raw), &tree); err != nil {
+		t.Fatal(err)
+	}
+	got := parseGfriendsFiletree(tree.Content)
+
+	// 按名字归一化后统计楓ふうあ命中次数，应为 1。
+	target := avatarNormalize("楓ふうあ")
+	hits := 0
+	var url string
+	for _, c := range got {
+		if avatarNormalize(c.Name) == target {
+			hits++
+			url = c.URL
+		}
+	}
+	if hits != 1 {
+		t.Fatalf("楓ふうあ candidates = %d, want 1 (dedup)", hits)
+	}
+	if !strings.Contains(url, "Content/0-Hand-Storage/") || !strings.HasSuffix(url, "/%E6%A5%93%E3%81%B5%E3%81%86%E3%81%82.jpg") {
+		t.Fatalf("unexpected avatar URL: %s", url)
+	}
+	// 花城つき 也应作为一个独立候选存在。
+	found := false
+	for _, c := range got {
+		if avatarNormalize(c.Name) == avatarNormalize("花城つき") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("花城つき candidate missing")
 	}
 }

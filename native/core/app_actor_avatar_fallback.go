@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -61,6 +62,8 @@ var avatarSimplified = map[rune]rune{
 	'瀬': '濑', '戸': '户', '環': '环', '優': '优', '亜': '亚', '沢': '泽',
 	'抜': '拔', '麗': '丽', '華': '华', '風': '风', '雲': '云', '陳': '陈',
 	'劉': '刘', '楊': '杨', '黃': '黄', '張': '张', '趙': '赵',
+	'楓': '枫', '葉': '叶', '岡': '冈', '宮': '宫', '変': '变', '辺': '边',
+	'鉄': '铁', '薬': '药', '楽': '乐', '発': '发', '豊': '丰',
 }
 
 func avatarNormalize(name string) string {
@@ -264,14 +267,58 @@ func (f *actorAvatarFallback) getJSON(ctx context.Context, endpoint, referer str
 	return json.Unmarshal(body, out)
 }
 
-// gfriends：GitHub 头像库索引（名字 → 头像 raw URL）。
+// gfriends：GitHub 头像库。旧版 index.json 已废弃（404），现用 Filetree.json：
+//
+//	{"Content": {"<分类>": {"<文件名>.jpg": "<实际文件名>.jpg?t=..."}}, ...}
+//
+// 候选名取文件名去掉扩展名，头像 URL 用 raw.githubusercontent.com 的
+// Content/<分类>/<文件名>。同一演员常在多个分类重复出现（同一张脸），
+// 按归一化名字去重后只保留一条，避免严格匹配阶段 hits!=1 被误判为歧义。
+const gfriendsFiletreeURL = "https://raw.githubusercontent.com/gfriends/gfriends/master/Filetree.json"
+
 func (f *actorAvatarFallback) gfriendsCandidates(ctx context.Context, target string) ([]actorAvatarCandidate, error) {
-	const indexURL = "https://raw.githubusercontent.com/gfriends/gfriends/master/index.json"
-	var rows []actorAvatarCandidate
-	if err := f.getJSON(ctx, indexURL, "https://github.com/", &rows); err != nil {
+	var tree struct {
+		Content map[string]map[string]json.RawMessage `json:"Content"`
+	}
+	if err := f.getJSON(ctx, gfriendsFiletreeURL, "https://github.com/", &tree); err != nil {
 		return nil, err
 	}
-	return rows, nil
+	return parseGfriendsFiletree(tree.Content), nil
+}
+
+// parseGfriendsFiletree 把 Content 树转成候选并按归一化名字去重。
+// 分类名与文件名均排序，保证同一演员每次取到同一分类（缓存稳定 + 结果可复现）。
+func parseGfriendsFiletree(content map[string]map[string]json.RawMessage) []actorAvatarCandidate {
+	categories := make([]string, 0, len(content))
+	for category := range content {
+		categories = append(categories, category)
+	}
+	sort.Strings(categories)
+	seen := map[string]bool{}
+	out := make([]actorAvatarCandidate, 0, 256)
+	for _, category := range categories {
+		files := content[category]
+		filenames := make([]string, 0, len(files))
+		for filename := range files {
+			filenames = append(filenames, filename)
+		}
+		sort.Strings(filenames)
+		for _, filename := range filenames {
+			name := strings.TrimSuffix(filename, filepath.Ext(filename))
+			if name == "" {
+				continue
+			}
+			normalized := avatarNormalize(name)
+			if seen[normalized] {
+				continue
+			}
+			seen[normalized] = true
+			addr := "https://raw.githubusercontent.com/gfriends/gfriends/master/Content/" +
+				url.PathEscape(category) + "/" + url.PathEscape(filename)
+			out = append(out, actorAvatarCandidate{Name: name, URL: addr})
+		}
+	}
+	return out
 }
 
 // wikipedia：维基百科 pageimages 缩略图。
