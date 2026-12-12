@@ -27,8 +27,16 @@ import (
 
 const (
 	avatarFallbackProviderTimeout = 5 * time.Second
-	avatarFallbackRoundTimeout    = 8 * time.Second
-	avatarFallbackMaxBytes        = 8 << 20
+	// 整轮兜底超时必须大于 gfriends 索引下载预算，否则冷缓存下索引还没下完就被掐断。
+	avatarFallbackRoundTimeout = gfriendsIndexTimeout + 10*time.Second
+	avatarFallbackMaxBytes     = 8 << 20
+
+	// gfriends 索引（Filetree.json）体积较大（数 MB），单独放宽下载预算；
+	// 索引落盘缓存避免每次查头像都全量下载。
+	gfriendsIndexTimeout   = 20 * time.Second      // 索引下载独立超时（不受 provider/round 短超时限制）
+	gfriendsIndexMaxBytes  = 24 << 20              // 索引上限高于普通头像源响应
+	gfriendsIndexCacheName = "gfriends-index-v1.json"
+	gfriendsIndexTTL       = 7 * 24 * time.Hour    // 索引缓存有效期；过期后仍可作降级兜底
 )
 
 var actorAvatarProviders = []string{"gfriends", "wikipedia", "theporndb", "tmdb"}
@@ -195,7 +203,12 @@ func (f *actorAvatarFallback) record(provider string, success bool) {
 
 // tryProvider 单 provider 查询 + 严格匹配 + 下载缓存。成功返回 path。
 func (f *actorAvatarFallback) tryProvider(ctx context.Context, provider string, in actorAvatarFallbackInput, target string, aliases map[string]string, key string) (string, bool) {
-	ctx, cancel := context.WithTimeout(ctx, avatarFallbackProviderTimeout)
+	// gfriends 冷缓存时要先下数 MB 索引再下头像，5s 预算不够；给足索引+头像两段预算。
+	budget := avatarFallbackProviderTimeout
+	if provider == "gfriends" {
+		budget = gfriendsIndexTimeout + avatarFallbackProviderTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 
 	candidates, err := f.candidates(ctx, provider, in, target)
@@ -248,9 +261,18 @@ func (f *actorAvatarFallback) candidates(ctx context.Context, provider string, i
 }
 
 func (f *actorAvatarFallback) getJSON(ctx context.Context, endpoint, referer string, out any) error {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	body, err := f.getBytes(ctx, endpoint, referer, avatarFallbackMaxBytes)
 	if err != nil {
 		return err
+	}
+	return json.Unmarshal(body, out)
+}
+
+// getBytes 下载响应体，maxBytes 指定允许的最大字节数（索引远大于普通头像源，需单独放宽）。
+func (f *actorAvatarFallback) getBytes(ctx context.Context, endpoint, referer string, maxBytes int) ([]byte, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
 	}
 	request.Header.Set("User-Agent", UserAgent)
 	if referer != "" {
@@ -263,20 +285,20 @@ func (f *actorAvatarFallback) getJSON(ctx context.Context, endpoint, referer str
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("头像源 HTTP %d", response.StatusCode)
+		return nil, fmt.Errorf("头像源 HTTP %d", response.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, avatarFallbackMaxBytes+1))
+	body, err := io.ReadAll(io.LimitReader(response.Body, int64(maxBytes)+1))
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if len(body) > avatarFallbackMaxBytes {
-		return errors.New("头像源响应过大")
+	if len(body) > maxBytes {
+		return nil, errors.New("头像源响应过大")
 	}
-	return json.Unmarshal(body, out)
+	return body, nil
 }
 
 // gfriends：GitHub 头像库。旧版 index.json 已废弃（404），现用 Filetree.json：
@@ -286,16 +308,66 @@ func (f *actorAvatarFallback) getJSON(ctx context.Context, endpoint, referer str
 // 候选名取文件名去掉扩展名，头像 URL 用 raw.githubusercontent.com 的
 // Content/<分类>/<文件名>。同一演员常在多个分类重复出现（同一张脸），
 // 按归一化名字去重后只保留一条，避免严格匹配阶段 hits!=1 被误判为歧义。
-const gfriendsFiletreeURL = "https://raw.githubusercontent.com/gfriends/gfriends/master/Filetree.json"
+// 变量而非常量：便于测试注入本地 httptest 服务。
+var gfriendsFiletreeURL = "https://raw.githubusercontent.com/gfriends/gfriends/master/Filetree.json"
 
 func (f *actorAvatarFallback) gfriendsCandidates(ctx context.Context, target string) ([]actorAvatarCandidate, error) {
-	var tree struct {
-		Content map[string]map[string]json.RawMessage `json:"Content"`
-	}
-	if err := f.getJSON(ctx, gfriendsFiletreeURL, "https://github.com/", &tree); err != nil {
+	content, err := f.loadGfriendsIndex(ctx)
+	if err != nil {
 		return nil, err
 	}
-	return parseGfriendsFiletree(tree.Content), nil
+	return parseGfriendsFiletree(content), nil
+}
+
+// gfriendsIndex 是落盘缓存的原始结构，保留 Content 树以便复用 parseGfriendsFiletree。
+type gfriendsIndex struct {
+	Content map[string]map[string]json.RawMessage `json:"Content"`
+}
+
+// loadGfriendsIndex 加载 gfriends 索引，三级策略：
+//  1. 磁盘缓存未过期（TTL 内）→ 直接用，零网络；
+//  2. 缓存缺失/过期 → 用独立上下文（gfriendsIndexTimeout，不受 provider 5s / round 限制）下载并原子落盘；
+//  3. 下载失败但有旧缓存（哪怕过期）→ 降级用旧缓存，总比头像空白强。
+//
+// 手机弱网下 6.5MB 索引常常下载超过 5s，这是此前头像偶发空白的根因；
+// 索引一次缓存 7 天，后续查头像全部命中本地，不再每次全量下载。
+func (f *actorAvatarFallback) loadGfriendsIndex(ctx context.Context) (map[string]map[string]json.RawMessage, error) {
+	cachePath := filepath.Join(f.directory, gfriendsIndexCacheName)
+
+	// 1) 新鲜缓存：零网络，最快路径。
+	if body, err := os.ReadFile(cachePath); err == nil {
+		info, statErr := os.Stat(cachePath)
+		if statErr == nil && time.Since(info.ModTime()) < gfriendsIndexTTL {
+			var cached gfriendsIndex
+			if json.Unmarshal(body, &cached) == nil && len(cached.Content) > 0 {
+				return cached.Content, nil
+			}
+		}
+	}
+
+	// 2) 冷缓存/过期：用索引专用超时下载。调用方 tryProvider 已为 gfriends 放宽到
+	//    gfriendsIndexTimeout+头像预算，这里再单独约束索引下载本身不超过 gfriendsIndexTimeout。
+	downloadCtx, cancel := context.WithTimeout(ctx, gfriendsIndexTimeout)
+	defer cancel()
+	var fresh gfriendsIndex
+	body, err := f.getBytes(downloadCtx, gfriendsFiletreeURL, "https://github.com/", gfriendsIndexMaxBytes)
+	if err == nil && json.Unmarshal(body, &fresh) == nil && len(fresh.Content) > 0 {
+		// 原子落盘；缓存写失败不影响本次返回。
+		_ = writeNativeCacheFile(cachePath, body)
+		return fresh.Content, nil
+	}
+
+	// 3) 下载失败：过期缓存兜底（哪怕已过 TTL）。
+	if body, readErr := os.ReadFile(cachePath); readErr == nil {
+		var stale gfriendsIndex
+		if json.Unmarshal(body, &stale) == nil && len(stale.Content) > 0 {
+			return stale.Content, nil
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return nil, errors.New("gfriends 索引为空或解析失败")
 }
 
 // parseGfriendsFiletree 把 Content 树转成候选并按归一化名字去重。

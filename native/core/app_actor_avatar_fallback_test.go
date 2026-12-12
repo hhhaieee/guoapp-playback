@@ -1,9 +1,17 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestAvatarNormalize(t *testing.T) {
@@ -119,4 +127,141 @@ func TestParseGfriendsFiletree(t *testing.T) {
 	if !found {
 		t.Fatal("花城つき candidate missing")
 	}
+}
+
+// withGfriendsURL 临时把索引地址指向测试服务，结束后恢复。
+func withGfriendsURL(t *testing.T, url string) {
+	t.Helper()
+	original := gfriendsFiletreeURL
+	gfriendsFiletreeURL = url
+	t.Cleanup(func() { gfriendsFiletreeURL = original })
+}
+
+func testFiletreeJSON(names ...string) []byte {
+	files := make(map[string]map[string]string)
+	cat := map[string]string{}
+	for _, n := range names {
+		cat[n+".jpg"] = n + ".jpg"
+	}
+	files["test-cat"] = cat
+	raw, _ := json.Marshal(map[string]any{"Content": files})
+	return raw
+}
+
+// 缓存命中后不再请求网络：第二次调用请求计数不增加。
+func TestGfriendsIndexCacheHit(t *testing.T) {
+	var hits int32
+	body := testFiletreeJSON("楓ふうあ", "瀬戸環奈")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+	withGfriendsURL(t, srv.URL+"/Filetree.json")
+
+	f := newActorAvatarFallback(t.TempDir(), srv.Client())
+	for i := 0; i < 3; i++ {
+		content, err := f.loadGfriendsIndex(context.Background())
+		if err != nil {
+			t.Fatalf("call %d: %v", i, err)
+		}
+		if len(content) == 0 {
+			t.Fatalf("call %d: empty content", i)
+		}
+	}
+	if got := atomic.LoadInt32(&hits); got != 1 {
+		t.Fatalf("network hits = %d, want 1 (cache must be reused)", got)
+	}
+}
+
+// 缓存过期后重新下载。
+func TestGfriendsIndexRefreshAfterExpiry(t *testing.T) {
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(testFiletreeJSON("楓ふうあ"))
+	}))
+	defer srv.Close()
+	withGfriendsURL(t, srv.URL+"/Filetree.json")
+
+	f := newActorAvatarFallback(t.TempDir(), srv.Client())
+	if _, err := f.loadGfriendsIndex(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// 把缓存 mtime 改到 TTL 之外，模拟过期。
+	cachePath := filepath.Join(f.directory, gfriendsIndexCacheName)
+	old := time.Now().Add(-gfriendsIndexTTL - time.Hour)
+	if err := os.Chtimes(cachePath, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.loadGfriendsIndex(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := atomic.LoadInt32(&hits); got != 2 {
+		t.Fatalf("network hits = %d, want 2 (expired cache must refresh)", got)
+	}
+}
+
+// 下载失败时降级用过期缓存，不返回错误、不留空头像。
+func TestGfriendsIndexFallbackToStaleCache(t *testing.T) {
+	body := testFiletreeJSON("楓ふうあ", "佐藤")
+	var fail atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail.Load() {
+			http.Error(w, "boom", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+	withGfriendsURL(t, srv.URL+"/Filetree.json")
+
+	f := newActorAvatarFallback(t.TempDir(), srv.Client())
+	if _, err := f.loadGfriendsIndex(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	cachePath := filepath.Join(f.directory, gfriendsIndexCacheName)
+	old := time.Now().Add(-gfriendsIndexTTL - time.Hour)
+	if err := os.Chtimes(cachePath, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	fail.Store(true)
+	content, err := f.loadGfriendsIndex(context.Background())
+	if err != nil {
+		t.Fatalf("stale cache should be used, got error: %v", err)
+	}
+	if len(content) == 0 || len(content["test-cat"]) != 2 {
+		t.Fatalf("stale cache content wrong: %v", content)
+	}
+}
+
+// 索引下载可占用超过 provider 5s 的预算：模拟慢服务 5.3s 后返回，应成功而非被 5s 掐断。
+func TestGfriendsIndexTimeoutBeyondProvider(t *testing.T) {
+	if testing.Short() {
+		t.Skip("slow test")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(5300 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(testFiletreeJSON("楓ふうあ"))
+	}))
+	defer srv.Close()
+	withGfriendsURL(t, srv.URL+"/Filetree.json")
+
+	f := newActorAvatarFallback(t.TempDir(), srv.Client())
+	// 模拟 tryProvider 给 gfriends 的放宽预算（见 tryProvider 中 budget 分支）。
+	ctx, cancel := context.WithTimeout(context.Background(), gfriendsIndexTimeout+avatarFallbackProviderTimeout)
+	defer cancel()
+	start := time.Now()
+	if _, err := f.loadGfriendsIndex(ctx); err != nil {
+		t.Fatalf("slow index download should succeed: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed < 5*time.Second {
+		t.Fatalf("test did not actually exercise the slow path: %v", elapsed)
+	}
+	fmt.Fprintln(os.Stderr, "slow index path ok")
 }
