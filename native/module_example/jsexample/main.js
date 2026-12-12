@@ -73,6 +73,50 @@ module.exports = {
     return { drama: drama(sourceId), chapters };
   },
 
+  // 演员能力示范：解析详情页主演阵容。真实模块应解析详情 HTML。
+  actresses(sourceId) {
+    if (sourceId.trim() === "") {
+      return { items: [] };
+    }
+    return {
+      items: [
+        {
+          id: "star-1",
+          sourceId: host.source,
+          name: "瀬戸環奈（示例）",
+          aliases: ["瀬戸环奈", "Seto Kanna"],
+          avatarUrl: "",
+          worksCount: 24,
+        },
+        {
+          id: "star-2",
+          sourceId: host.source,
+          name: "示例演员二",
+          aliases: [],
+          avatarUrl: "",
+          worksCount: 8,
+        },
+      ],
+    };
+  },
+
+  // 演员作品示范：真实模块应请求演员主页或按演员名搜索。
+  actressWorks(actress, page, filter) {
+    if (!actress || !actress.id) {
+      return { items: [], hasMore: false };
+    }
+    const limit = 8;
+    const total = actress.id === "star-1" ? 24 : 8;
+    const start = (page - 1) * limit;
+    const items = [];
+    for (let index = start; index < Math.min(start + limit, total); index++) {
+      items.push(
+        drama((actress.id || "star") + "-" + filter + "-" + index),
+      );
+    }
+    return { items, hasMore: start + limit < total, degraded: false };
+  },
+
   resolveMedia() {
     throw new Error("JS 示例模块只有假数据，不能播放");
   },

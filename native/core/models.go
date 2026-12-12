@@ -6,6 +6,16 @@ import (
 	"strings"
 )
 
+// Actress 演员条目。身份 = SourceID + ID，名字只用于显示与搜索，不参与身份合并。
+type Actress struct {
+	ID         string   `json:"id"`
+	SourceID   string   `json:"sourceId,omitempty"`
+	Name       string   `json:"name"`
+	Aliases    []string `json:"aliases,omitempty"`
+	AvatarURL  string   `json:"avatarUrl,omitempty"`
+	WorksCount *int     `json:"worksCount,omitempty"`
+}
+
 type Drama struct {
 	VIP               *bool              `json:"vip,omitempty"`
 	ID                string             `json:"id"`

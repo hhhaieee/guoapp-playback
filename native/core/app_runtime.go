@@ -102,6 +102,8 @@ type nativeInput struct {
 	Token           string                  `json:"token"`
 	RemoveAds       bool                    `json:"removeAds"`
 	PrebufferMB     int                     `json:"prebufferMB"`
+	Actress         Actress                 `json:"actress"`
+	Filter          string                  `json:"filter"`
 }
 
 type nativeCatalogResult struct {
@@ -488,6 +490,12 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.prepareCover(ctx, input.Drama)
 	case "detail":
 		return engine.nativeDetail(ctx, input.Drama)
+	case "actresses":
+		return engine.nativeActresses(ctx, input)
+	case "actressWorks":
+		return engine.nativeActressWorks(ctx, input)
+	case "actressAvatar":
+		return engine.nativeActressAvatar(ctx, input)
 	case "seasons":
 		return engine.nativeSeasons(ctx, input.Drama)
 	case "metadata":
@@ -672,6 +680,95 @@ func (engine *nativeEngine) nativeDetail(ctx context.Context, drama LibraryDrama
 		warning = err.Error()
 	}
 	return map[string]any{"drama": drama, "chapters": chapters, "warning": warning}, nil
+}
+
+// nativeActresses 解析一部剧的主演阵容。站源未实现演员能力时返回错误，
+// 由客户端优雅降级（不渲染主演阵容区块）。
+func (engine *nativeEngine) nativeActresses(ctx context.Context, input nativeInput) (any, error) {
+	source := canonicalProviderSource(input.Source)
+	if source == "" {
+		source = input.Drama.Source
+	}
+	sourceID := input.Drama.SourceID
+	if sourceID == "" {
+		_, parsed, valid := SplitProviderDramaID(input.Drama.ID)
+		sourceID = parsed
+		if valid && source == "" {
+			source = input.Drama.Source
+		}
+	}
+	p, ok := engine.downloader.provider(source)
+	if !ok {
+		return nil, errors.New("请选择有效站源")
+	}
+	sourceProvider, ok := p.(ActressSource)
+	if !ok {
+		return nil, errors.New("该源暂不支持按演员浏览")
+	}
+	items, err := sourceProvider.Actresses(ctx, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range items {
+		if items[i].SourceID == "" {
+			items[i].SourceID = source
+		}
+	}
+	return map[string]any{"items": items}, nil
+}
+
+// nativeActressWorks 拉取演员作品。站源未实现或降级时返回降级标记，
+// 由客户端标注「结果可能包含同名作品」或提示用名字搜索。
+func (engine *nativeEngine) nativeActressWorks(ctx context.Context, input nativeInput) (any, error) {
+	source := canonicalProviderSource(input.Source)
+	if source == "" {
+		source = input.Actress.SourceID
+	}
+	p, ok := engine.downloader.provider(source)
+	if !ok {
+		return nil, errors.New("请选择有效站源")
+	}
+	sourceProvider, ok := p.(ActressSource)
+	if !ok {
+		return nil, errors.New("该源暂不支持按演员浏览")
+	}
+	actress := input.Actress
+	if actress.SourceID == "" {
+		actress.SourceID = source
+	}
+	items, more, degraded, warning, err := sourceProvider.ActressWorks(ctx, actress, input.Page, input.Filter)
+	rows := make([]LibraryDrama, 0, len(items))
+	for _, drama := range items {
+		normalized := NativeNormalize(drama)
+		if normalized.Source == "" {
+			normalized.Source = source
+		}
+		if normalized.SourceID == "" {
+			normalized.SourceID = strings.TrimPrefix(drama.ID, source+":")
+		}
+		if normalized.ID == "" || !strings.Contains(normalized.ID, ":") {
+			normalized.ID = ProviderDramaID(normalized.Source, normalized.SourceID)
+		}
+		rows = append(rows, normalized)
+	}
+	result := map[string]any{
+		"items": rows, "hasMore": more,
+		"degraded": degraded, "warning": warning,
+	}
+	return result, err
+}
+
+// nativeActressAvatar 加载演员头像并缓存本机。key = sourceId+id，与 URL 无关。
+func (engine *nativeEngine) nativeActressAvatar(ctx context.Context, input nativeInput) (any, error) {
+	actress := input.Actress
+	if actress.AvatarURL == "" {
+		return nil, errors.New("该演员暂无头像")
+	}
+	path, err := engine.covers.loadAvatar(ctx, actress, input.Force)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"path": path}, nil
 }
 
 func (engine *nativeEngine) nativeResolve(ctx context.Context, input nativeInput) (nativePlan, error) {

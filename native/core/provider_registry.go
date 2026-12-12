@@ -161,6 +161,13 @@ type CapabilityLimiter interface {
 	ProvidesCapability(capability reflect.Type) bool
 }
 
+// ActressSource 站源的演员数据能力（可选接口）。
+// 模块未导出对应函数时，jsProvider 返回错误，上层降级为名字搜索或提示不支持。
+type ActressSource interface {
+	Actresses(ctx context.Context, sourceID string) ([]Actress, error)
+	ActressWorks(ctx context.Context, actress Actress, page int, filter string) ([]Drama, bool, bool, string, error)
+}
+
 func providerAs[T any](p Provider) (T, bool) {
 	capability, ok := p.(T)
 	if limiter, limited := p.(CapabilityLimiter); ok && limited && !limiter.ProvidesCapability(reflect.TypeFor[T]()) {

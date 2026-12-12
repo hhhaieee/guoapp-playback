@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
+import 'actress.dart';
 import 'app_language.dart';
 import 'models.dart';
 import 'danmaku_models.dart';
@@ -302,6 +303,32 @@ abstract class AppRepository {
   bool coverCached(Drama drama) => false;
   String? knownCover(Drama drama) => null;
   Future<DramaDetail> detail(Drama drama);
+
+  /// 主演阵容。站源不支持时返回空列表（客户端据此不渲染该区块）。
+  Future<List<Actress>> actresses(Drama drama) async => const [];
+
+  /// 演员头像：复用 native 图片缓存与 Referer/UA 桥，返回本机文件路径。
+  Future<String> actressAvatar(Actress actress, {bool force = false}) async =>
+      '';
+
+  /// 演员作品分页。默认降级为按演员名搜索。
+  Future<ActressWorks> actressWorks(
+    Actress actress,
+    int page, {
+    String filter = '',
+  }) async {
+    final result = await catalog(
+      actress.sourceId,
+      page: page,
+      query: normalizeActorName(actress.name),
+    );
+    return ActressWorks(
+      items: result.items,
+      hasMore: result.hasMore,
+      degraded: true,
+    );
+  }
+
   Future<PlaybackPlan> resolve(Drama drama, Episode episode, {int quality = 0});
   Future<PlaybackPlan> resolveExternal(
     Drama drama,
@@ -1266,6 +1293,55 @@ class NativeRepository extends AppRepository {
   Future<DramaDetail> detail(Drama drama) async => DramaDetail.fromJson(
     await _call({'action': 'detail', 'drama': drama.toJson()}),
   );
+
+  @override
+  Future<List<Actress>> actresses(Drama drama) async {
+    try {
+      final result = await _call({
+        'action': 'actresses',
+        'source': drama.source,
+        'drama': drama.toJson(),
+      });
+      return [
+        for (final row in result['items'] as List? ?? const [])
+          Actress.fromJson(Map<String, dynamic>.from(row as Map)),
+      ];
+    } catch (_) {
+      // 站源未实现演员接口：降级为「无演员数据」，详情页不渲染该区块。
+      return const [];
+    }
+  }
+
+  @override
+  Future<String> actressAvatar(Actress actress, {bool force = false}) async {
+    final result = await _call({
+      'action': 'actressAvatar',
+      'actress': actress.toJson(),
+      'force': force,
+    });
+    return result['path']?.toString() ?? '';
+  }
+
+  @override
+  Future<ActressWorks> actressWorks(
+    Actress actress,
+    int page, {
+    String filter = '',
+  }) async {
+    try {
+      final result = await _call({
+        'action': 'actressWorks',
+        'source': actress.sourceId,
+        'actress': actress.toJson(),
+        'page': page,
+        'filter': filter,
+      });
+      return ActressWorks.fromJson(result);
+    } catch (_) {
+      // 站源未实现演员作品接口：降级为按名字搜索。
+      return super.actressWorks(actress, page, filter: filter);
+    }
+  }
 
   @override
   Future<List<DramaSeason>> seasons(Drama drama) async {

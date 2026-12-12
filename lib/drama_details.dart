@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import 'actress.dart';
 import 'core_bridge.dart';
 import 'follow_state.dart';
 import 'local_store.dart';
@@ -22,6 +23,7 @@ class DramaDetails extends ChangeNotifier {
   Drama _drama;
   List<Episode> _episodes = const [];
   List<DramaSeason> _seasons = const [];
+  List<Actress> _actresses = const [];
   String _warning = '';
   String? _error;
   bool _loading = false;
@@ -32,6 +34,7 @@ class DramaDetails extends ChangeNotifier {
   Drama get drama => _drama;
   List<Episode> get episodes => _episodes;
   List<DramaSeason> get seasons => _seasons;
+  List<Actress> get actresses => _actresses;
   String get warning => _warning;
   String? get error => _error;
   bool get loading => _loading;
@@ -84,6 +87,7 @@ class DramaDetails extends ChangeNotifier {
       _notify();
       repository.catalogUpdates.publish(_drama, retryCover: true);
       unawaited(store.refreshDrama(_drama).catchError((Object _) {}));
+      unawaited(_loadActresses(generation));
       unawaited(_supplement(generation));
     } catch (error) {
       if (!_current(generation)) return;
@@ -102,6 +106,17 @@ class DramaDetails extends ChangeNotifier {
       _notify();
       _seedFollowSeasons();
     } catch (_) {}
+  }
+
+  Future<void> _loadActresses(int generation) async {
+    try {
+      final items = await repository.actresses(_drama);
+      if (!_current(generation)) return;
+      _actresses = items;
+      _notify();
+    } catch (_) {
+      // 演员数据失败不影响详情主体。
+    }
   }
 
   void _seedFollowSeasons() {
@@ -127,6 +142,8 @@ class DramaDetails extends ChangeNotifier {
     if (!allowed || season.drama.id == _drama.id) return;
     _drama = repository.catalogUpdates.current(season.drama);
     _episodes = const [];
+    _seasons = const [];
+    _actresses = const [];
     _warning = '';
     _group = 0;
     _notify();

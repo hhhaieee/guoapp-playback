@@ -82,6 +82,19 @@ type jsDetail struct {
 	Chapters []Chapter `json:"chapters"`
 }
 
+// jsActressList 主演阵容解析结果（模块导出 actresses(sourceId)）。
+type jsActressList struct {
+	Items []Actress `json:"items"`
+}
+
+// jsActressPage 演员作品分页结果（模块导出 actressWorks(id, page, filter)）。
+type jsActressPage struct {
+	Items   []Drama `json:"items"`
+	HasMore bool    `json:"hasMore"`
+	Warning string  `json:"warning"`
+	Degraded bool   `json:"degraded"`
+}
+
 type jsTextRequest struct {
 	URL       string   `json:"url"`
 	Referer   string   `json:"referer"`
@@ -247,6 +260,29 @@ func (p *jsProvider) Detail(ctx context.Context, sourceID string) (Drama, []Chap
 	var result jsDetail
 	err := p.call(ctx, "detail", &result, sourceID)
 	return result.Drama, result.Chapters, err
+}
+
+// Actresses 从站源模块解析主演阵容。模块未导出 actresses 时返回错误，
+// 由上层优雅降级（视为「该源不支持按演员浏览」）。
+func (p *jsProvider) Actresses(ctx context.Context, sourceID string) ([]Actress, error) {
+	var result jsActressList
+	if err := p.call(ctx, "actresses", &result, sourceID); err != nil {
+		return nil, err
+	}
+	for i := range result.Items {
+		if result.Items[i].SourceID == "" {
+			result.Items[i].SourceID = p.Descriptor().ID
+		}
+	}
+	return result.Items, nil
+}
+
+// ActressWorks 拉取演员作品。模块未导出 actressWorks 时返回错误，
+// 由上层降级为「按演员名搜索」。
+func (p *jsProvider) ActressWorks(ctx context.Context, actress Actress, page int, filter string) ([]Drama, bool, bool, string, error) {
+	var result jsActressPage
+	err := p.call(ctx, "actressWorks", &result, actress, page, filter)
+	return result.Items, result.HasMore, result.Degraded, result.Warning, err
 }
 
 func (p *jsProvider) Account(ctx context.Context, command string, payload json.RawMessage) (any, error) {

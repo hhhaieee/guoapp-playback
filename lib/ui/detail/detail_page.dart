@@ -11,6 +11,7 @@ import '../../external_player.dart';
 import '../../local_profiles.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../actor/cast_row.dart';
 import '../app_scope.dart';
 import '../downloads/download_picker_page.dart';
 import '../player/playback_handle.dart';
@@ -622,6 +623,17 @@ class _DetailPageState extends State<DetailPage> {
                 ),
               ),
             ),
+            if (details.actresses.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 14),
+                  child: CastRow(
+                    actresses: details.actresses,
+                    sourceName: SourceSite.byId(details.drama.source).name,
+                    store: widget.store,
+                  ),
+                ),
+              ),
             if (details.seasons.isNotEmpty)
               SliverToBoxAdapter(
                 child: Padding(
@@ -751,6 +763,15 @@ class _DetailPageState extends State<DetailPage> {
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: _warning(details.warning, m),
+          ),
+        if (details.actresses.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: CastRow(
+              actresses: details.actresses,
+              sourceName: SourceSite.byId(details.drama.source).name,
+              store: widget.store,
+            ),
           ),
       ],
     );

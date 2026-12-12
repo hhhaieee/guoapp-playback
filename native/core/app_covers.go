@@ -347,3 +347,77 @@ func (cache *nativeCoverCache) prune(keep string) {
 		}
 	}
 }
+
+// loadAvatar 加载演员头像。缓存 key = sha256(sourceId + "\x00" + id)，
+// 不含头像 URL：源站换域名时不会重复下载。Referer/UA 复用 cover 的请求逻辑。
+func (cache *nativeCoverCache) loadAvatar(ctx context.Context, actress Actress, force bool) (string, error) {
+	source := canonicalProviderSource(actress.SourceID)
+	digest := sha256.Sum256([]byte(actress.SourceID + "\x00" + actress.ID))
+	key := hex.EncodeToString(digest[:])
+	path := filepath.Join(cache.directory, key+".img")
+	cache.mu.Lock()
+	if entry, found := cache.entries[key]; found {
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() == entry.size {
+			entry.usedAt = time.Now()
+			cache.entries[key] = entry
+			age := time.Since(entry.updatedAt)
+			if !force && age >= 0 && age < nativeCoverTTL {
+				cache.mu.Unlock()
+				return path, nil
+			}
+		} else {
+			delete(cache.entries, key)
+			cache.size -= entry.size
+		}
+	}
+	call := cache.pending[key]
+	if call == nil {
+		if len(cache.pending) >= 256 {
+			cache.mu.Unlock()
+			return "", errors.New("头像正在加载，请稍后重试")
+		}
+		call = &nativeCoverCall{done: make(chan struct{})}
+		cache.pending[key] = call
+		actressCopy := actress
+		go cache.fetchAvatar(key, actressCopy, source, call)
+	}
+	cache.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-call.done:
+		return call.path, call.err
+	}
+}
+
+func (cache *nativeCoverCache) fetchAvatar(key string, actress Actress, source string, call *nativeCoverCall) {
+	ctx, cancel := context.WithTimeout(withProxySource(context.Background(), source), 25*time.Second)
+	defer cancel()
+	referer := nativeCoverReferer(cache.downloader, source, actress.AvatarURL)
+	var data []byte
+	var err error
+	select {
+	case cache.slots <- struct{}{}:
+		data, err = cache.download(ctx, actress.AvatarURL, referer)
+		<-cache.slots
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	path := filepath.Join(cache.directory, key+".img")
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if err == nil {
+		err = writeNativeCacheFile(path, data)
+		if err == nil {
+			cache.size -= cache.entries[key].size
+			now := time.Now()
+			cache.entries[key] = nativeCoverEntry{size: int64(len(data)), updatedAt: now, usedAt: now}
+			cache.size += int64(len(data))
+			cache.prune(key)
+			call.path = path
+		}
+	}
+	call.err = err
+	delete(cache.pending, key)
+	close(call.done)
+}
