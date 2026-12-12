@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'actress.dart';
 import 'app_language.dart';
 import 'diary_service.dart';
 import 'download_preferences.dart';
@@ -83,6 +84,7 @@ class LocalStore extends ChangeNotifier {
   final Future<String> Function(String pin, String salt) _pinHasher;
   final Map<String, WatchEntry> _history = {};
   final Map<String, Drama> _favorites = {};
+  final Map<String, FavoriteActress> _favoriteActresses = {};
   final Map<String, FollowState> _followStates = {};
   Map<String, FollowCheck> _followChecks = {};
   SyncMeta _syncMeta = const SyncMeta();
@@ -243,6 +245,7 @@ class LocalStore extends ChangeNotifier {
   Future<void> _loadUser() async {
     _history.clear();
     _favorites.clear();
+    _favoriteActresses.clear();
     _followStates.clear();
     _followChecks = {};
     _syncMeta = const SyncMeta();
@@ -260,6 +263,16 @@ class LocalStore extends ChangeNotifier {
       try {
         final drama = Drama.fromJson(row);
         _favorites[drama.id] = drama;
+      } catch (_) {}
+    }
+    for (final row in _rows(
+      await _readFile(_userFile(id, 'favoriteActresses')),
+    )) {
+      try {
+        final actress = FavoriteActress.fromJson(row);
+        if (actress.actress.id.isNotEmpty) {
+          _favoriteActresses[actress.key] = actress;
+        }
       } catch (_) {}
     }
     final states = _map(await _readFile(_userFile(id, 'followStates')));
@@ -313,6 +326,7 @@ class LocalStore extends ChangeNotifier {
     _forceLogin = null;
     _history.clear();
     _favorites.clear();
+    _favoriteActresses.clear();
     _followStates.clear();
     _followChecks = {};
     _syncMeta = const SyncMeta();
@@ -537,6 +551,18 @@ class LocalStore extends ChangeNotifier {
       _favorites[id] != null && allowsSource(_favorites[id]!.source);
   FollowState? following(String id) =>
       isFavorite(id) ? _followStates[id] : null;
+
+  /// 已收藏的演员，按最近收藏在前。过滤掉站源不可用/未开放/被禁用的条目。
+  List<FavoriteActress> get favoriteActresses => _favoriteActresses.values
+      .where((item) => allowsSource(item.source))
+      .toList()
+      .reversed
+      .toList();
+
+  bool isFavoriteActress(String key) {
+    final item = _favoriteActresses[key];
+    return item != null && allowsSource(item.source);
+  }
 
   bool _flag(String key, bool fallback) => switch (_settings[key]) {
     final bool value => value,
@@ -936,6 +962,54 @@ class LocalStore extends ChangeNotifier {
     _favorites
       ..clear()
       ..addAll(favorites);
+  }
+
+  Future<void> _saveFavoriteActresses(
+    Map<String, FavoriteActress> actresses,
+  ) async {
+    await _write(_userFile(_current, 'favoriteActresses'), [
+      for (final actress in actresses.values) actress.toJson(),
+    ]);
+    _favoriteActresses
+      ..clear()
+      ..addAll(actresses);
+  }
+
+  /// 批量取消收藏演员（编辑模式）。
+  Future<void> removeFavoriteActresses(Set<String> keys) {
+    if (keys.isEmpty) return Future.value();
+    final epoch = _epoch;
+    return _queue(() async {
+      if (locked || epoch != _epoch) return;
+      final entries = Map.of(_favoriteActresses);
+      final removed = keys.where(entries.containsKey).toList();
+      if (removed.isEmpty) return;
+      entries.removeWhere((key, _) => keys.contains(key));
+      await _saveFavoriteActresses(entries);
+      _notify();
+    });
+  }
+
+  /// 收藏 / 取消收藏演员。[source] 为真实站源 id，用于限制级过滤。
+  Future<void> toggleFavoriteActress(Actress actress, String source) {
+    final epoch = _epoch;
+    return _queue(() async {
+      if (locked || epoch != _epoch) return;
+      if (actress.id.isEmpty || actress.sourceId.isEmpty) return;
+      if (!allowsSource(source)) return;
+      final entries = Map.of(_favoriteActresses);
+      final key = actress.key;
+      if (entries.containsKey(key)) {
+        entries.remove(key);
+      } else {
+        if (entries.length >= 20000) {
+          throw StateError(tr('追演员数量已达上限，请先整理'));
+        }
+        entries[key] = FavoriteActress(actress: actress, source: source);
+      }
+      await _saveFavoriteActresses(entries);
+      _notify();
+    });
   }
 
   Future<void> _saveHistory(Iterable<WatchEntry> entries) async {
@@ -1570,6 +1644,7 @@ class LocalStore extends ChangeNotifier {
       libraries[profile.id] = {
         'history': _list(await read('history')),
         'favorites': favorites,
+        'favoriteActresses': _list(await read('favoriteActresses')),
         'followStates': _map(await read('followStates'))
           ..removeWhere((id, _) => !ids.contains(id)),
         'source': settings['source'] is String ? settings['source'] : '',
@@ -1692,6 +1767,13 @@ class LocalStore extends ChangeNotifier {
       for (final row in favorites) {
         Drama.fromJson(Map<String, dynamic>.from(row as Map));
       }
+      final favoriteActresses = library['favoriteActresses'] as List? ?? [];
+      if (favoriteActresses.length > 20000) {
+        throw FormatException(tr('备份演员记录过多'));
+      }
+      for (final row in favoriteActresses) {
+        FavoriteActress.fromJson(Map<String, dynamic>.from(row as Map));
+      }
       final states = library['followStates'] as Map? ?? {};
       final favoriteIds = favorites.map((row) => (row as Map)['id']).toSet();
       if (states.length > 20000 ||
@@ -1760,6 +1842,8 @@ class LocalStore extends ChangeNotifier {
       contents.addAll({
         _userFile(profile.id, 'history'): library['history'],
         _userFile(profile.id, 'favorites'): library['favorites'],
+        _userFile(profile.id, 'favoriteActresses'):
+            library['favoriteActresses'] ?? [],
         _userFile(profile.id, 'followStates'): library['followStates'] ?? {},
         _userFile(profile.id, 'followChecks'): const {},
         _userFile(profile.id, 'settings'): {

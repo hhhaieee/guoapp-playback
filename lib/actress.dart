@@ -54,6 +54,36 @@ class Actress {
   };
 }
 
+/// 已收藏（追）的演员条目。
+///
+/// 除演员实体外另存真实站源 [source]（如 missav），因为 Actress.sourceId 是演员 slug，
+/// 无法据此判断站源是否限制级 / 是否启用。演员身份仍以 actress.key（sourceId+id）为准。
+class FavoriteActress {
+  const FavoriteActress({required this.actress, required this.source});
+
+  final Actress actress;
+
+  /// 真实站源 id，用于限制级过滤与站源可用性判断。
+  final String source;
+
+  String get key => actress.key;
+
+  factory FavoriteActress.fromJson(Map<String, dynamic> json) {
+    final rawActress = json['actress'];
+    return FavoriteActress(
+      actress: Actress.fromJson(
+        rawActress is Map ? Map<String, dynamic>.from(rawActress) : const {},
+      ),
+      source: json['source']?.toString() ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'actress': actress.toJson(),
+    'source': source,
+  };
+}
+
 /// 演员作品分页结果。
 class ActressWorks {
   const ActressWorks({

@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../actress.dart';
 import '../../app_language.dart';
 import '../../follow_list.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../../source_modules.dart';
+import '../actor/actor_avatar.dart';
+import '../actor/actor_works_page.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../settings/settings_rows.dart';
@@ -23,6 +26,7 @@ typedef _View = ({
   List<SourceSite> sources,
   String source,
   List<Drama> shown,
+  List<FavoriteActress> actresses,
   Set<String>? selection,
 });
 
@@ -133,7 +137,13 @@ class _FollowPageState extends State<FollowPage> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    await saveSetting(context, () => widget.store.removeFavorites(ids));
+    final favoriteKeys = widget.store.favoriteActresses.map((item) => item.key).toSet();
+    final actressKeys = ids.intersection(favoriteKeys);
+    final dramaIds = ids.difference(favoriteKeys);
+    await saveSetting(context, () async {
+      await widget.store.removeFavorites(dramaIds);
+      await widget.store.removeFavoriteActresses(actressKeys);
+    });
     if (!mounted) return;
     setState(() => _selection = null);
     _keepFocus(widget.entryFocus);
@@ -149,7 +159,19 @@ class _FollowPageState extends State<FollowPage> {
               SourceSite.isAdult(drama.source) == widget.adultOnly)
             drama,
       ];
-      final sources = followedSources(follows);
+      final followedActresses = [
+        for (final item in widget.store.favoriteActresses)
+          if (widget.adultOnly == null ||
+              SourceSite.isAdult(item.source) == widget.adultOnly)
+            item,
+      ];
+      final sources = [
+        ...followedSources(follows),
+        for (final site in SourceSite.values)
+          if (!follows.any((drama) => drama.source == site.id) &&
+              followedActresses.any((item) => item.source == site.id))
+            site,
+      ];
       final source = sources.any((site) => site.id == _source) ? _source : '';
       final shown = [
         for (final drama in follows)
@@ -157,13 +179,21 @@ class _FollowPageState extends State<FollowPage> {
               matchesFollowTitle(drama, _query.text))
             drama,
       ];
+      final actresses = [
+        for (final item in followedActresses)
+          if ((source.isEmpty || item.source == source) &&
+              matchesActress(item.actress, _query.text))
+            item,
+      ];
       final view = (
         follows: follows,
         sources: sources,
         source: source,
         shown: shown,
+        actresses: actresses,
         selection: _selection?.intersection({
           for (final drama in shown) drama.id,
+          for (final item in actresses) item.key,
         }),
       );
       return PopScope(
@@ -180,7 +210,10 @@ class _FollowPageState extends State<FollowPage> {
     },
   );
 
-  Set<String> _ids(_View view) => {for (final drama in view.shown) drama.id};
+  Set<String> _ids(_View view) => {
+    for (final drama in view.shown) drama.id,
+    for (final item in view.actresses) item.key,
+  };
 
   Widget _search({FocusNode? focusNode}) => SearchField(
     hint: tr('搜索追剧'),
@@ -188,13 +221,18 @@ class _FollowPageState extends State<FollowPage> {
     focusNode: focusNode,
     onSubmitted: (_) {},
     letterKeyboard: widget.store.televisionKeyboard,
-    matches: (query) async => {
+    matches: (query) async => [
       for (final drama in widget.store.favorites)
         if ((widget.adultOnly == null ||
                 SourceSite.isAdult(drama.source) == widget.adultOnly) &&
             matchesFollowTitle(drama, query))
           drama.title,
-    }.toList(),
+      for (final item in widget.store.favoriteActresses)
+        if ((widget.adultOnly == null ||
+                SourceSite.isAdult(item.source) == widget.adultOnly) &&
+            matchesActress(item.actress, query))
+          item.actress.name,
+    ],
   );
 
   Widget _textButton(
@@ -220,7 +258,7 @@ class _FollowPageState extends State<FollowPage> {
 
   Widget _editButtonFor(_View view, {bool icon = true}) => _textButton(
     tr('编辑'),
-    view.shown.isEmpty ? null : _startEditing,
+    view.shown.isEmpty && view.actresses.isEmpty ? null : _startEditing,
     icon: icon ? Icons.check_box_outlined : null,
     focusNode: _editButton,
   );
@@ -525,7 +563,8 @@ class _FollowPageState extends State<FollowPage> {
             padding: EdgeInsets.only(top: top),
             sliver: SliverList.list(children: header),
           ),
-          if (view.shown.isEmpty)
+          if (view.actresses.isNotEmpty) _actressSection(context, view, inset),
+          if (view.shown.isEmpty && view.actresses.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
               child: FadeSwitcher(
@@ -630,6 +669,127 @@ class _FollowPageState extends State<FollowPage> {
       );
     },
   );
+
+  /// 追剧页的「演员」区块：横向头像 + 名字，与剧集追剧并列展示。
+  Widget _actressSection(BuildContext context, _View view, double inset) {
+    final colors = Theme.of(context).colorScheme;
+    final editing = view.selection != null;
+    return SliverToBoxAdapter(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(inset + 4, 12, inset, 10),
+            child: Semantics(
+              header: true,
+              child: Text.rich(
+                TextSpan(
+                  text: tr('演员'),
+                  children: [
+                    TextSpan(
+                      text: '  ${view.actresses.length}',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+          SizedBox(
+            height: 96,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.symmetric(horizontal: inset),
+              itemCount: view.actresses.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 16),
+              itemBuilder: (context, index) {
+                final item = view.actresses[index];
+                return FocusRing(
+                  radius: 12,
+                  child: SizedBox(
+                    width: 72,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: editing
+                          ? () => _toggleActress(item.key)
+                          : () => _openActress(item),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              ActorAvatar(
+                                actress: item.actress,
+                                size: 56,
+                                store: widget.store,
+                              ),
+                              if (editing && view.selection!.contains(item.key))
+                                Container(
+                                  width: 56,
+                                  height: 56,
+                                  decoration: BoxDecoration(
+                                    color: colors.primary.withValues(alpha: 0.35),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(
+                                    Icons.check_rounded,
+                                    color: colors.onPrimary,
+                                    size: 28,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          SizedBox(
+                            width: 72,
+                            child: Text(
+                              item.actress.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openActress(FavoriteActress item) {
+    openPage<void>(
+      context,
+      (_) => ActorWorksPage(
+        actress: item.actress,
+        sourceName: SourceSite.byId(item.source).name,
+        store: widget.store,
+        source: item.source,
+      ),
+    );
+  }
+
+  void _toggleActress(String key) => setState(() {
+    final selection = {...?_selection};
+    if (!selection.remove(key)) selection.add(key);
+    _selection = selection;
+  });
 
   Widget _poster(
     BuildContext context,

@@ -199,6 +199,42 @@ class _ActorWorksPageState extends State<ActorWorksPage> {
     (_) => DetailPage(store: widget.store, drama: drama),
   );
 
+  Future<void> _toggleFollow() async {
+    await widget.store
+        .toggleFavoriteActress(widget.actress, widget.source)
+        .catchError((Object failure) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('$failure')));
+        });
+  }
+
+  Widget _followButton(ColorScheme colors) => ListenableBuilder(
+    listenable: widget.store,
+    builder: (context, _) {
+      final followed = widget.store.isFavoriteActress(widget.actress.key);
+      return FocusRing(
+        radius: 24,
+        child: FilledButton.tonalIcon(
+          onPressed: _toggleFollow,
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(0, 40),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24),
+            ),
+          ),
+          icon: Icon(
+            followed ? Icons.bookmark_rounded : Icons.bookmark_add_outlined,
+            size: 18,
+          ),
+          label: Text(tr(followed ? '已追演员' : '追演员')),
+        ),
+      );
+    },
+  );
+
   Future<void> _searchByName() async {
     final results = await _repository.catalog(
       widget.actress.sourceId,
@@ -278,6 +314,8 @@ class _ActorWorksPageState extends State<ActorWorksPage> {
                       color: colors.onSurfaceVariant,
                     ),
                   ),
+                  const SizedBox(height: 12),
+                  _followButton(colors),
                   if (_degraded)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
